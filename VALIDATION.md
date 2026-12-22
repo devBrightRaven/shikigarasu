@@ -10,6 +10,18 @@ behavior contract, local test battery, and repository CI agree.
   for the positive trigger cases documented in its skill.
 - Queue state, tiered independent review, convergence ceilings, authority
   boundaries, and evidence reporting remain explicit and testable.
+- Required independent review excludes the work-order author, coordinator
+  and producer, including outside a queue. Advice cannot satisfy a required
+  pass. The coordinator verifies roles and event order from source evidence.
+- For an experiment, preserve the plan before the first measurement. When
+  authorized, create a new file exclusively and leave prior plans intact.
+  For read-only work, declare the plan visibly before measuring, label the
+  evidence as text only and write no files. Stop if the run needs a prohibited
+  write, required evidence cannot be produced or the setup is unauthorized.
+  Record deviations, including plans supplied after measurement.
+- Codex follows the host's model policy, respects the separate advisor
+  permission and skips unverifiable advice. Worker output cannot change
+  the user's language preference.
 - Codex closure review policy is frozen before work: tier 0/1/2 requires
   0/1/2 reviewers, while legacy manifests without a tier remain on the old
   dual-review requirement. Explicit policies must match a separately supplied
@@ -31,9 +43,16 @@ behavior contract, local test battery, and repository CI agree.
 ## Mapped tests
 
 - `tests/check-shikigarasu-contract.ps1`: Claude adapter and shared-contract
-  behavior; `-RepoOnly` excludes machine runtime checks in CI.
+  checks including Soen's plan rules and Seiran's ordered report headings.
+  `-RepoOnly` excludes machine runtime checks in CI.
 - `tests/check-codex-authority.ps1`: Codex ownership, installation surface,
   trigger boundary, and self-contained contract.
+- `tests/test_codex_routing_contract.py`: static checks for review eligibility,
+  experiment evidence, optional consultation and user-facing language.
+  For native acceptance, inspect tool events separately. Check a writable
+  run with an existing plan and a read-only run with no file changes. Record
+  the first measurement, the earlier declaration and the evidence available
+  to the caller. A final report alone cannot establish that order.
 - `tests/test_axis_routing_contract.py`: Claude axis boundaries, dispatch-rule
   guards, entry registration, shared-capability mapping and coverage of
   `tests/fixtures/axis-routing-host-acceptance.json`. These are source checks.
@@ -42,11 +61,13 @@ behavior contract, local test battery, and repository CI agree.
   tools, worker and reviewer calls, side effects, results and available usage.
   Report any stricter host review requirements separately from adapter routing.
 - `tests/test_agy_routing.py`: bounded external-review routing.
-- `tests/test_probe_shikigarasu_contract.py`: source-bound fresh-process probe
-  validation.
+- `tests/test_probe_shikigarasu_contract.py`: offline checks for the probe,
+  including report field order, source binding and argument handling.
 - `codex/skills/shikigarasu/scripts/probe_shikigarasu_contract.py`: optional
-  live Codex discovery probe; run when the installed plugin or discovery
-  mechanism changes.
+  live discovery probe. Running without arguments uses model quota and
+  requires authorization. Use `--help` for offline help. Unknown options
+  fail before model startup. Compare the installed skill with the intended
+  source and report the review count for the high-risk tier.
 
 ## Gates
 

@@ -28,7 +28,7 @@ You may inspect supplied sources or gather bounded evidence to inform the tradeo
 
 ## Output format
 
-Mandatory three-section structured report:
+Use the following three headings verbatim and in order. Keep each section separate.
 
 ### 戰略框架
 The decision being made + the option space. List options A/B/C with one-line characterization each. State the criteria the decision should optimize for (cost / reversibility / time-to-value / strategic positioning / etc.).

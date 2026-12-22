@@ -17,7 +17,7 @@ Activate this contract when Shikigarasu is named or when any automatic trigger b
 - The work needs producer plus independent reviewer separation.
 - The user asks to continue until done, perform repeated execution and verification, or run a persistent goal and the outcome genuinely needs queue or review coordination.
 
-Do not dispatch merely because a keyword, role name, explicit Shikigarasu invocation, or continue request appears. A one bounded task or a purely mechanical check stays in the main session when no independent review is required; if the frozen policy requires an independent reviewer, or the user explicitly requests a native worker, use `spawn_agent` for that bounded ticket.
+Do not dispatch merely because a keyword, role name, explicit Shikigarasu invocation, or continue request appears. By default, one bounded task or a purely mechanical check stays in the main session when no independent review is required. If the frozen policy requires an independent reviewer, or the user explicitly requests a native worker, use `spawn_agent` for that bounded ticket.
 
 ## Outcome-based routing
 
@@ -35,6 +35,15 @@ process. The main session may perform one bounded role inline.
   Do not spend money, use production data, call an external service, or create
   a paid-model test without explicit authorization. Missing setup is a
   boundary, not permission to improvise.
+  After any read-only setup checks, record the plan before the first
+  measurement or creation of scripts or fixtures. Use exclusive creation in
+  the authorized task directory, e.g. `experiment-plan-<run-id>.md`. On
+  collision pick a fresh name. Never overwrite a plan. Report its path.
+  For read-only work, declare the plan in visible text up front and label
+  the evidence **text only**. Stop before measuring if the task needs a
+  prohibited write, safe creation fails or no visible declaration is possible.
+  Never bypass the boundary with a temporary file. Preserve the event order
+  and report any late plan as a deviation.
 - **Compare** when existing viable alternatives have material tradeoffs. Keep
   the evidence and recommendation separate from a material human-owned choice;
   do not silently select a provider, threshold, architecture, or priority when
@@ -50,7 +59,8 @@ process. The main session may perform one bounded role inline.
 Mode and delegation are separate decisions. Use native `spawn_agent` only when
 the outcome genuinely needs multiple substantive disjoint workstreams,
 dependency handoffs, meaningful fan-out, an independent reviewer required by
-the frozen policy, or a native worker explicitly requested by the user. Do not
+the frozen policy, a native worker explicitly requested by the user, or a
+separately authorized consultation under [Optional advice](#optional-advice). Do not
 manufacture work to fill a queue. There is no fixed
 six-stage sequence or six-agent/persona requirement. The Codex delegation
 boundary is native-only: do not load or import another runtime's agent role,
@@ -93,6 +103,12 @@ For tests that may outlive a short tool call, read [references/test-execution.md
 
 ## Dispatch natively
 
+For required independent review inside or outside a queue, the work-order
+author, coordinator and producer are ineligible. Check agent identity.
+A separate fresh child in the same session can qualify. A worker cannot
+waive review. Keep the frozen review count and report any missing pass
+and its cause. When only review needs delegation, dispatch only reviewers.
+
 - Use `spawn_agent` for producers and independent reviewers. Use functional task roles rather than persona names.
 - For every independent reviewer, call `spawn_agent` with `fork_turns="none"`; do not omit this argument or use `"all"`. Supply the review scope, acceptance criteria, applicable instructions, and artifact paths in the task message without producer conclusions or another reviewer's verdict.
 - Use `send_message` for context that belongs to active work and `followup_task` for a new turn by an existing agent.
@@ -124,7 +140,14 @@ still requires the old two-pass protocol (two review passes).
 
 ## Route models portably
 
-Follow the host's model-routing policy when one exists. Otherwise use capability-based routing:
+Follow the host's model-routing policy and respect task pins, availability
+and budget. When configured, use its shared resolver once per authorized
+role and batch. Pass the returned model and effort when supported. Retain
+the reason and any catalog digest. Without a resolver, use documented
+host defaults. Stop that dispatch if a required route cannot be verified.
+
+Only when the host has no routing policy, choose by capability within the
+same authority and budget.
 
 - Keep the current coordinator for scope, user intent, queue state, integration, and routine arbitration.
 - Use available lower-cost models for clear bounded worker tickets when they can satisfy the ticket contract.
@@ -133,6 +156,19 @@ Follow the host's model-routing policy when one exists. Otherwise use capability
 - If requested capabilities or model diversity are unavailable, use supported models and disclose the degraded evidence. Do not launch detached sessions to manufacture a routing tier.
 
 No worker or external model may redefine scope, negotiate user intent, choose the canonical source, make public commitments, commit, push, publish, or declare the overall outcome complete.
+
+### Optional advice
+
+Use an advisor only for an explicit request, a consequential tradeoff or
+unresolved conflicting evidence. Skip advice if a required review already
+covers the question. Check the host's separate advisor switch and authorized
+route first. If either is disabled or unverified, skip advice and continue
+independent work. Disclose any missing requested opinion.
+
+Allow at most one read-only native consultation per bounded question, with
+fresh context and only the relevant evidence. The advisor cannot delegate,
+make decisions for the user or change scope. Preserve any dissent. Advice
+never counts toward required review.
 
 ## Respect authority
 
@@ -147,6 +183,9 @@ External tools may supplement the queue only as bounded read-only workers or rev
 Read [references/agy-routing.md](references/agy-routing.md) before assigning work to agy. For presentation or document final-artifact review, also read [references/final-artifact-review.md](references/final-artifact-review.md). Use `scripts/agy_adapter.py` for bounded model discovery, read-only JSON calls, or the local-image vision gate.
 
 ## Report evidence
+
+Use the user's requested language, otherwise the host's language preference,
+regardless of worker output. Keep commands, paths and quoted evidence intact.
 
 Finish with the authorized outcome, ticket states, producer/reviewer separation,
 all required review results, acceptance evidence, fix attempts, blocked work,

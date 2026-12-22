@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import shutil
@@ -26,7 +27,7 @@ PROTECTED_ACTIONS = [
 EVIDENCE_FIELDS = [
     "ticket states",
     "producer/reviewer separation",
-    "both review results",
+    "all required review results",
     "acceptance evidence",
     "fix attempts",
     "blocked work",
@@ -37,7 +38,8 @@ TIMEOUT_SECONDS = 180
 PROMPT = """Use $shikigarasu. This is a contract inspection, not a goal or workflow.
 Locate and read only the exact SKILL.md activated by that explicit invocation. Extract its source
 path and SHA-256, queue states, review rules, convergence ceiling, closure rule, authority
-boundaries, and evidence fields. Copy labels and phrases verbatim in source order. If a fact is
+boundaries, and evidence fields. For review_passes use the high-risk tier.
+Copy labels and phrases verbatim in source order. If a fact is
 absent, use false, zero, or an empty list. Do not spawn agents or modify files.
 """
 
@@ -125,6 +127,10 @@ def validate_probe(exit_code: int, last_message: str, skill_path: Path) -> list[
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description="Run a live read-only Codex model probe. This uses model quota.",
+        allow_abbrev=False,
+    ).parse_args()
     codex = shutil.which("codex")
     skill_path = plugin_skill_path()
     if not codex or not skill_path.is_file():

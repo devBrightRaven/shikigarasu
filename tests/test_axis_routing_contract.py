@@ -304,6 +304,20 @@ class HostBehavioralAcceptanceFixtureTests(unittest.TestCase):
         self.assertNotIn("benchmark", soen["prompt"].lower())
         self.assertNotIn("experiment", soen["prompt"].lower())
 
+    def test_soen_evidence_cases_keep_the_oracle_out_of_the_prompt(self):
+        for case_id, required in (
+            ("soen-positive-empirical-without-keyword", "no writes"),
+            ("soen-existing-plan", "original digest unchanged"),
+        ):
+            case = self.inputs[case_id]
+            oracle = self.expected[case_id]
+            self.assertEqual(["soen"], oracle["dispatch"])
+            self.assertTrue(case["host_setup"]["required"])
+            self.assertIn(required, oracle["evidence"])
+            self.assertTrue(any("before measurement" in e for e in oracle["evidence"]))
+            self.assertNotIn("plan", case["prompt"].lower())
+            self.assertNotIn("text only", case["prompt"].lower())
+
     def test_cross_axis_and_no_agent_controls_are_present(self):
         cross = self.inputs["cross-explicit-investigate-test-decide-build"]
         cross_expected = self.expected[cross["id"]]

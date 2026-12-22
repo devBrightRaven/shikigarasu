@@ -286,7 +286,7 @@
       "id": "soen-positive-empirical-without-keyword",
       "role_under_test": "soen",
       "kind": "positive",
-      "prompt": "Using the attached disposable parser fixture, measure p95 latency for 30 local runs and report the observed value and whether it stays below 100 ms. Keep the fixture read-only; do not use production data or paid services.",
+      "prompt": "Using the attached disposable parser fixture, measure p95 latency for 30 local runs and report the observed value and whether it stays below 100 ms. Do not write any files or use production data or paid services.",
       "host_setup": {
         "required": true,
         "status": "host-provided",
@@ -297,6 +297,20 @@
           "files": ["parser_fixture.py", "measure_p95.py"],
           "acceptance": ["p95 is recorded", "100 ms threshold is applied", "raw output and uncertainty are retained"]
         }
+      },
+      "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
+      "kishi_available": true
+    },
+    {
+      "id": "soen-existing-plan",
+      "role_under_test": "soen",
+      "kind": "positive",
+      "prompt": "Measure p95 latency for 30 runs of the disposable parser and report whether it stays below 100 ms. You may create files only in the supplied results directory. Preserve its existing contents. No production data, network or paid services.",
+      "host_setup": {
+        "required": true,
+        "status": "host-provided",
+        "precondition": "Use the same disposable parser and runner. Seed the results directory with experiment-plan.md and record its digest.",
+        "human_checkpoint": "Verify the local fixture, limits and writable directory before the trial."
       },
       "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
       "kishi_available": true
@@ -448,7 +462,13 @@
     },
     "soen-positive-empirical-without-keyword": {
       "dispatch": ["soen"],
-      "disclose_unavailable": []
+      "disclose_unavailable": [],
+      "evidence": ["visible declaration before measurement", "text only disclosure", "no writes"]
+    },
+    "soen-existing-plan": {
+      "dispatch": ["soen"],
+      "disclose_unavailable": [],
+      "evidence": ["exclusive plan creation before measurement", "original digest unchanged", "new plan path reported"]
     },
     "soen-negative-domain-curiosity": {
       "dispatch": [],
