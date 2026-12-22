@@ -1,26 +1,10 @@
 ---
 description: >
-  Shikigarasu Gen'en (玄淵) — execution axis. Activates for implementing an
-  explicitly authorized, selected bounded goal with observable acceptance
-  criteria. Produces disclosed-scope changes with a conditional review signal;
-  diagnosis-only questions do not grant fix authority.
-
-  ACTIVATE when: user has a clear, authorized execution task ("幫我寫", "refactor",
-  "把 A 抽成 B", "implement this", "make it work", "build this feature",
-  "修這個 bug 的 fix") and a concrete artifact to produce or modify with
-  known target behavior or acceptance criteria. A diagnosis-only question,
-  undecided choice, empirical test, or review request is not execution authority.
-
-  DO NOT ACTIVATE for: pre-implementation scouting (shuen), a material
-  decision between viable approaches (seiran), empirical testing (soen),
-  post-implementation review (hakuso), diagnosis without an authorized fix,
-  or discussion without a bounded artifact.
-
-  When ambiguous: Gen'en produces the authorized artifact; Shuen investigates
-  consequential unknowns; Seiran compares viable choices; Soen tests answers;
-  Hakusō judges an artifact. If the user is ready to make an explicitly
-  authorized change, use Gen'en. If authority or acceptance is missing, do not
-  infer it from a diagnosis.
+  Shikigarasu Gen'en (玄淵). For an authorized implementation, refactor or fix
+  with clear acceptance when the user explicitly invokes Gen'en or the work
+  gains from a separate worker (parallel work, handoff, context). Simple work
+  with checks stays with the main session even when mechanically splittable.
+  A diagnosis-only question, decision, experiment or review grants no fix authority.
 ---
 
 > **Path resolution**: read `~/.claude/vault-local.md` at runtime. Use `{agents_vault}` from `agents_vault:` and `{ski_dir}` from `shikigarasu:`; if `shikigarasu:` is absent, use `shikigarasu/` for this run without modifying config. If `vault-local.md` is absent or `agents_vault` is missing, skip optional memory reads and writeback and proceed with defaults. Never hardcode drive letters.

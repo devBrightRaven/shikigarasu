@@ -13,19 +13,25 @@ silently substitute another axis, or claim that the work ran. If no suitable
 axis is available, the main session may answer within its own authority or
 state the concrete block. An absent Kishi must not disable an available single axis.
 
-Match the user's intent and requested authority, not an isolated keyword.
-Naming a role, mentioning Shikigarasu, or asking to continue until the work
-is done does not by itself require a subagent or the coordinator; the shape
-of the requested outcome decides. The main session keeps only work that
-states no acceptance criterion and finishes in a handful of tool calls. An
-explicitly authorized goal with a stated observable acceptance criterion
-(tests, lint, build) routes to genen even when it looks small; a general
-inline exemption in personal rules does not override that row. Route a
-direct single-axis task with no suggestion round-trip. Automatic
-coordinator selection is outcome-shaped: when an authorized outcome genuinely
-needs multiple substantive roles, dependency handoffs, or meaningful fan-out,
-use the coordinator even if the user never names Kishi. Skip it for one-axis,
-trivial, or explicitly inline work. The interactive main session applies the
+Infer the requested outcome and authority from natural language. Mentioning a
+role or asking about a command does not by itself require a subagent or the coordinator.
+Answer questions about an entry without invoking it.
+
+The main session implements and verifies simple bounded work. A
+stated observable acceptance criterion (tests, lint, build) or a needed
+review is not by itself a reason to dispatch an implementer. Use Genen
+when a separate worker materially helps, for example to progress an
+independent task during other work, hand off a dependency or protect
+context. Being mechanically splittable alone adds no such benefit.
+
+Preserve every required review. When review alone needs delegation,
+dispatch only the reviewer. Implementation followed by its own checks
+and a review does not require a queue.
+
+Coordinator selection is outcome-shaped. Use it for an authorized outcome
+that genuinely needs multiple substantive roles, dependency handoffs, or
+meaningful fan-out. Skip it for one-axis, trivial, or explicitly inline
+work. The interactive main session applies the
 Kishi protocol with its Agent tool; it does not invoke Kishi as a nested
 coordinator. Kishi completes the authorized local, reversible batch and
 interrupts only for irreversible external action, new authority, material
@@ -47,15 +53,16 @@ confirmation, finish the turn and stop.
 |---|---|
 | Concrete consequential unknown or blind spot that could change the outcome | shuen 探路 |
 | Existing viable options with material tradeoffs that need a human-owned choice | seiran 策略 |
-| Explicitly authorized selected bounded goal with observable acceptance criteria | genen 執行 |
+| Explicitly authorized selected bounded goal with observable acceptance criteria whose implementation gains from a separate worker (separable work, dependency handoff, context load) | genen 執行 |
 | Existing artifact plus a request for independent review against requirements/risk | hakuso 審判 |
 | Empirical answer, benchmark, or hypothesis test is required | soen 蒼炎 (Agent tool; no slash command by design) |
 | Authorized outcome genuinely needs ≥2 substantive axes, dependency handoffs, or meaningful fan-out (for example review→fix→verify or scout→build) | coordinator orchestrates |
 
-Single known available axis → that worker directly through the Agent tool, or a
-slash command when available; do not wrap one-axis jobs in kishi. If the user
-explicitly names an axis, honor it when available; otherwise disclose the
-unavailable selected axis instead of fabricating a call.
+For one available axis, use one entry directly. Honor an explicit request for
+a role or slash command exactly once with its arguments. If a command lacks a
+task, ask and wait before acting. Do not also trigger its automatic equivalent.
+Disclose an unavailable selected axis. An explicit invocation grants no extra
+authority and never qualifies the producer as its own reviewer.
 
 Boundary rules:
 
@@ -70,7 +77,8 @@ Boundary rules:
 - Seiran requires existing viable choices and a material tradeoff; do not add a
   strategy stage to a settled choice.
 - Genen requires implementation authority; a diagnosis-only question does not
-  authorize a fix.
+  authorize a fix. A listed check or a needed review does not by itself
+  require Genen.
 - Hakuso requires an available artifact and a review boundary; do not audit
   every trivial mechanical edit.
 - An outcome with multiple substantive dependencies may use the coordinator,
@@ -101,7 +109,7 @@ each shared path means on the Claude host; it adds no dispatcher.
 
 | Shared path | Claude native form | Boundary |
 |---|---|---|
-| Direct | the main session's own tools | no ticket, no routing report |
+| Direct | the main session's own tools, stated checks included | no ticket, no routing report |
 | Skill / Playbook | an installed skill or slash command, loaded on demand | respect its invocation metadata and prerequisites |
 | Delegated | one `Agent` worker with an explicit file allowlist and acceptance | the owning axis when one exists |
 | Parallel | several `Agent` calls in one turn, within available slots, disjoint writes | parallel tool reads are not parallel agents |
