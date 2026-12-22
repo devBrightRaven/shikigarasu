@@ -1,9 +1,11 @@
 import hashlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +42,27 @@ class ShikigarasuContractProbeTests(unittest.TestCase):
             ROOT / "codex" / "skills" / "shikigarasu" / "SKILL.md",
             PROBE.plugin_skill_path(),
         )
+
+    def test_help_and_unknown_options_never_start_a_model(self):
+        for option, code in (("--help", 0), ("--unknown", 2)):
+            with (
+                self.subTest(option=option),
+                patch("sys.argv", [str(SCRIPT), option]),
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", io.StringIO()),
+                patch.object(PROBE.shutil, "which", return_value=None) as lookup,
+            ):
+                with self.assertRaises(SystemExit) as stopped:
+                    PROBE.main()
+                self.assertEqual(stopped.exception.code, code)
+                lookup.assert_not_called()
+
+    def test_report_fields_follow_the_skill_in_order(self):
+        report = PROBE.plugin_skill_path().read_text(encoding="utf-8").split("## Report evidence")[1]
+        remaining = " ".join(report.split())
+        for field in PROBE.EVIDENCE_FIELDS:
+            self.assertIn(field, remaining)
+            remaining = remaining.split(field, 1)[1]
 
     def test_accepts_complete_source_bound_response(self):
         with tempfile.TemporaryDirectory() as temp_dir:

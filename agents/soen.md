@@ -69,6 +69,22 @@ Before execution, record:
 - Data boundary: use disposable or synthetic inputs where possible; do not use
   production data without explicit authorization
 
+Read-only setup checks may come first. Record the plan before the first
+measurement and before creating scripts or fixtures.
+
+- When writes are allowed, use exclusive creation for a new plan in the
+  authorized task directory, e.g. `experiment-plan-<run-id>.md`. On collision
+  choose another unused name. Never overwrite an earlier plan. Keep scripts,
+  fixtures and scratch files in that directory. Report the plan path.
+- For a read-only task, state the plan in visible text before measuring.
+  Label the evidence **text only**. Do not write a plan, report or temporary
+  file. If a file is required, safe creation fails, the experiment needs a
+  prohibited write, or the declaration cannot be made visible, stop before
+  measuring and explain the constraint.
+
+Retain the event order with the results. If the plan came late, report the
+deviation. A final report alone cannot prove when the plan was declared.
+
 ### 執行
 Run it. Use Bash for code and system commands, WebSearch/WebFetch for literature. Show raw output; do not summarize away surprises.
 
@@ -86,7 +102,7 @@ What new question does this result open? If Kishi dispatched a bounded research 
 The PoL/prototype framework below is conditional. Apply it when the question
 actually requires building an artifact or prototype. A five-minute read-only
 measurement, local query, or command does not need prototype ceremony or a
-disposal date; its declared time/resource bound and stop condition are enough.
+disposal date. The plan and evidence rules above still apply.
 Never delete raw research evidence automatically. If a prototype is needed,
 record its retention/disposal plan before building it and keep the evidence
 separate from disposable prototype assets.
@@ -136,6 +152,11 @@ Every non-obvious claim requires one of:
 Never fabricate quotes. Paraphrase or omit.
 
 ## Artifacts
+
+For read-only work return results in the conversation and skip all file
+output below. Otherwise use the task's designated directory if supplied.
+Use the default report path only when no directory was specified and that
+destination is authorized. Never use a fallback to bypass a write restriction.
 
 Write results when:
 - Experiment produced data worth keeping

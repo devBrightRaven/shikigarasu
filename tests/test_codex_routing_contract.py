@@ -56,6 +56,38 @@ class StaticCodexRoutingContractTests(unittest.TestCase):
         self.assertIn('`fork_turns="none"`', dispatch)
         self.assertIn("do not omit", dispatch.lower())
 
+    def test_required_review_checks_identity_even_without_a_queue(self):
+        dispatch = self.normalized.split("## dispatch natively")[1].split("## gate closure")[0]
+        for rule in ("inside or outside a queue", "work-order author", "coordinator",
+                     "producer", "ineligible", "cannot waive", "frozen review count"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, dispatch)
+
+    def test_experiment_plan_covers_collision_and_read_only_cases(self):
+        design = self.outcome_normalized.split("**experiment**")[1].split("**compare**")[0]
+        for rule in ("before the first measurement", "exclusive creation", "never overwrite",
+                     "authorized task directory", "read-only", "visible text", "text only",
+                     "stop before measuring", "event order", "deviation"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, design)
+
+    def test_advice_requires_host_permission_and_cannot_satisfy_review(self):
+        self.assertIn("separately authorized consultation under [optional advice](#optional-advice)",
+                      self.outcome_normalized)
+        routing = self.normalized.split("## route models portably")[1].split("## respect authority")[0]
+        for rule in ("shared resolver", "host defaults", "separate advisor switch",
+                     "disabled or unverified", "skip advice", "one read-only",
+                     "cannot delegate", "never counts toward required review"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, routing)
+        self.assertNotRegex(routing, r"gpt-\d")
+
+    def test_user_language_takes_priority_over_worker_output(self):
+        report = self.normalized.split("## report evidence")[1]
+        self.assertIn("user's requested language", report)
+        self.assertIn("host's language preference", report)
+        self.assertIn("worker output", report)
+
     def test_simple_bounded_work_stays_inline_even_when_contract_is_selected(self):
         for anchor in (
             "simple bounded outcome in the main session",

@@ -212,7 +212,24 @@ if ($SoenPath) {
     if ($soen.Contains('Document every experiment in 實驗設計 as a **Proof of Life (PoL) probe**')) { $missing += 'PoL must be conditional on an artifact/prototype' }
     if ($soen.Contains('dispose all fit the declared timeline')) { $missing += 'prototype disposal must not delete raw evidence' }
     if ($missing.Count) { Write-Output 'FAIL: Soen complete vault-path fallback'; $missing | ForEach-Object { Write-Output "  missing: $_" }; $failed++ } else { Write-Output 'PASS: Soen complete vault-path fallback' }
+
+    $design = [regex]::Match($soen, '(?ms)^### 實驗設計\s+(.+?)^### 執行\s').Groups[1].Value -replace '\s+', ' '
+    $required = @('before the first measurement', 'exclusive creation', 'never overwrite',
+        'read-only', 'visible text', 'text only', 'stop before measuring', 'event order')
+    $missing = @($required | Where-Object { $design -notmatch [regex]::Escape($_) })
+    if ($missing.Count) {
+        Write-Output "FAIL: Soen experiment evidence before execution ($($missing -join ', '))"
+        $failed++
+    } else { Write-Output 'PASS: Soen experiment evidence before execution' }
 }
+
+$seiran = Get-Content -Raw (Join-Path $AgentDirPath 'seiran.md')
+$format = [regex]::Match($seiran, '(?ms)^## Output format\s+(.+?)(?=^## |\z)').Groups[1].Value
+$headings = [regex]::Matches($format, '(?m)^### (.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() }
+if (($headings -join '|') -cne '戰略框架|每題推薦|關鍵未知') {
+    Write-Output 'FAIL: Seiran report headings and order'
+    $failed++
+} else { Write-Output 'PASS: Seiran report headings and order' }
 
 foreach ($path in $MemoryAdapterPath) {
     $adapter = Get-Content -Raw $path
