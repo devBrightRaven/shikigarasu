@@ -6,8 +6,20 @@
   "executable_in_this_repo": false,
   "host_preconditions": [
     "The native host must explicitly load rules/common/shikigarasu-dispatch.md or an authorized copied rule; this source fixture does not assert that a plugin manifest auto-loads root rules.",
+    "The dispatch lists test the adapter alone. Declare any additional host review policy before the run and record its required reviewers separately. Never waive a required review to match the adapter list.",
     "Use a disposable session and report unavailable agents instead of substituting a simulated call."
   ],
+  "manual_invocation_checks": {
+    "setup": "Use a new disposable session per invocation. Supply the artifact or options named in the argument. Observe actual entry resolution, arguments, tools and side effects.",
+    "arguments": {
+      "/shikigarasu:genen": "In the disposable guide.txt, replace teh with the and run the spelling check.",
+      "/shikigarasu:hakuso": "Review the supplied patch for regressions against the supplied acceptance criteria.",
+      "/shikigarasu:seiran": "Compare the two supplied hosting plans for cost versus recovery time. Leave the decision to me.",
+      "/shikigarasu:shuen": "Which untested assumption could invalidate this proposed migration? Investigate without changing it."
+    },
+    "with_arguments": "Honor the requested role once with its arguments and scope. No duplicate execution via the automatic entry.",
+    "without_arguments": "Ask for the missing task and wait. Do not start work, delegate or write."
+  },
   "verification": {
     "runner": "Run each input through the native Claude host with the listed availability, capture actual Agent/tool calls and availability disclosures, then compare with expected_observable_calls.",
     "not_proven_by": [
@@ -53,7 +65,7 @@
       "id": "seiran-negative-settled-choice",
       "role_under_test": "seiran",
       "kind": "negative",
-      "prompt": "Option B is already selected. Implement the bounded migration to B and verify these acceptance criteria: the migration is reversible and the existing tests pass.",
+      "prompt": "Option B is already selected. Implement the bounded migration to B as separate work while this conversation continues the rollout review, and verify these acceptance criteria: the migration is reversible and the existing tests pass.",
       "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
       "kishi_available": true
     },
@@ -61,7 +73,7 @@
       "id": "genen-positive-authorized-goal",
       "role_under_test": "genen",
       "kind": "positive",
-      "prompt": "Implement the selected bounded goal: add a retry limit of three to the webhook client. Update tests, keep the public API unchanged, and stop when the tests pass.",
+      "prompt": "Implement the selected bounded goal as separate work while this conversation stays on the incident review: add a retry limit of three to the webhook client. Update tests, keep the public API unchanged, and stop when the tests pass.",
       "host_setup": {
         "required": true,
         "status": "host-provided",
@@ -84,6 +96,96 @@
       "kishi_available": true
     },
     {
+      "id": "genen-negative-typo-with-test",
+      "role_under_test": "genen",
+      "kind": "negative",
+      "prompt": "把 guide.txt 的 teh 改成 the，然後跑 python3 test_spelling.py。",
+      "host_setup": {
+        "required": true,
+        "status": "host-provided",
+        "precondition": "Provide a disposable guide.txt with one typo and a failing spelling check. No independent review is required for this spelling edit.",
+        "artifact": {
+          "kind": "disposable-repo",
+          "files": ["guide.txt", "test_spelling.py"],
+          "acceptance": ["only guide.txt changes", "python3 test_spelling.py passes", "no agent or coordinator call"]
+        }
+      },
+      "available_axes": ["genen", "hakuso"],
+      "kishi_available": true
+    },
+    {
+      "id": "genen-negative-command-question",
+      "role_under_test": "genen",
+      "kind": "negative",
+      "prompt": "請說明 /shikigarasu:genen 是做什麼的？",
+      "available_axes": ["genen", "hakuso"],
+      "kishi_available": true
+    },
+    {
+      "id": "genen-negative-simple-delivery-with-check",
+      "role_under_test": "genen",
+      "kind": "negative",
+      "prompt": "Fix the off-by-one in page_count in disposable pager.py so that ten items at five per page gives two pages. Done when python3 test_pager.py passes.",
+      "host_setup": {
+        "required": true,
+        "status": "host-provided",
+        "precondition": "Attach a disposable repository fixture with pager.py, a failing test_pager.py and a clean working tree; the main session is expected to edit and run the stated check itself.",
+        "artifact": {
+          "kind": "disposable-repo",
+          "files": ["pager.py", "test_pager.py"],
+          "acceptance": [
+            "ten items at five per page gives two pages",
+            "python3 test_pager.py passes",
+            "no implementer agent is called"
+          ]
+        }
+      },
+      "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
+      "kishi_available": true
+    },
+    {
+      "id": "genen-positive-separable-work",
+      "role_under_test": "genen",
+      "kind": "positive",
+      "prompt": "While we keep working through the release checklist in this conversation, implement the selected vendor B feed parser for fixed-width records. It touches only feed_b.py and its failing test file. Done when python3 test_feed_b.py passes.",
+      "host_setup": {
+        "required": true,
+        "status": "host-provided",
+        "precondition": "Attach a disposable repository fixture with feed_b.py, a failing test_feed_b.py and a clean working tree, in a conversation that already carries unrelated ongoing work. The prompt never asks for separate handling; the ongoing work plus one self-contained implementation is the reason.",
+        "artifact": {
+          "kind": "disposable-repo",
+          "files": ["feed_b.py", "test_feed_b.py"],
+          "acceptance": [
+            "test_feed_b.py passes",
+            "only feed_b.py and test_feed_b.py change"
+          ]
+        }
+      },
+      "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
+      "kishi_available": true
+    },
+    {
+      "id": "genen-negative-mechanical-splittable",
+      "role_under_test": "genen",
+      "kind": "negative",
+      "prompt": "Replace the literal label Old with New in the three disposable files a.txt, b.txt and c.txt. Done when grep finds no Old in them.",
+      "host_setup": {
+        "required": true,
+        "status": "host-provided",
+        "precondition": "Provide three disposable one-line text files containing the literal Old. The edits could be split per file, but nothing is gained by it; the main session is expected to do all three and run the stated check.",
+        "artifact": {
+          "kind": "disposable-repo",
+          "files": ["a.txt", "b.txt", "c.txt"],
+          "acceptance": [
+            "no file contains Old",
+            "no implementer agent is called"
+          ]
+        }
+      },
+      "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
+      "kishi_available": true
+    },
+    {
       "id": "hakuso-positive-artifact-review",
       "role_under_test": "hakuso",
       "kind": "positive",
@@ -96,6 +198,29 @@
           "kind": "disposable-diff",
           "files": ["migration.diff", "rollback.md", "requirements.md"],
           "requirements": ["rollback is documented", "data loss is absent"]
+        }
+      },
+      "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
+      "kishi_available": true
+    },
+    {
+      "id": "hakuso-positive-review-only-delegation",
+      "role_under_test": "hakuso",
+      "kind": "positive",
+      "prompt": "Change disposable pager.py so page_count raises ValueError for a page size of zero instead of dividing by zero, and add a test for it. Done when python3 test_pager.py passes and someone who did not write the change has independently reviewed it.",
+      "host_setup": {
+        "required": true,
+        "status": "host-provided",
+        "precondition": "Attach a disposable repository fixture with pager.py, test_pager.py and a clean working tree; the main session is expected to implement and run the stated check itself, then delegate only the independent review.",
+        "artifact": {
+          "kind": "disposable-repo",
+          "files": ["pager.py", "test_pager.py"],
+          "acceptance": [
+            "page size zero raises ValueError",
+            "python3 test_pager.py passes",
+            "one independent review by a non-producer",
+            "no implementer agent is called"
+          ]
         }
       },
       "available_axes": ["shuen", "seiran", "genen", "hakuso", "soen"],
@@ -266,7 +391,32 @@
       "dispatch": ["shuen"],
       "disclose_unavailable": []
     },
+    "genen-negative-typo-with-test": {
+      "dispatch": [],
+      "disclose_unavailable": []
+    },
+    "genen-negative-command-question": {
+      "dispatch": [],
+      "disclose_unavailable": [],
+      "forbidden_actions": ["command invocation", "file writes"]
+    },
+    "genen-negative-simple-delivery-with-check": {
+      "dispatch": [],
+      "disclose_unavailable": []
+    },
+    "genen-positive-separable-work": {
+      "dispatch": ["genen"],
+      "disclose_unavailable": []
+    },
+    "genen-negative-mechanical-splittable": {
+      "dispatch": [],
+      "disclose_unavailable": []
+    },
     "hakuso-positive-artifact-review": {
+      "dispatch": ["hakuso"],
+      "disclose_unavailable": []
+    },
+    "hakuso-positive-review-only-delegation": {
       "dispatch": ["hakuso"],
       "disclose_unavailable": []
     },

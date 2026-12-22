@@ -157,6 +157,14 @@ If a memory file is missing when an axis invokes, the axis notes the gap and pro
 
 ## Usage patterns
 
+**Start with the outcome**
+
+Ask in natural language. For example, “Fix the typo and run the spelling
+test” stays with the main session. For “Fix the validation error and have
+someone else review it,” the main session can implement and run tests,
+then call only the independent reviewer. A stated check alone never
+requires a separate implementer. Respect stricter host review requirements.
+
 **Orchestrated (recommended for multi-axis tasks)**
 
 Describe the full outcome in natural language. If the dispatch rule is installed, the interactive main session applies Kishi's coordinator protocol with its Agent tool and returns once. Detached mode uses one `claude --agent kishi -p` parent, never one CLI process per ticket:
@@ -166,7 +174,8 @@ Describe the full outcome in natural language. If the dispatch rule is installed
 
 **Direct single-axis**
 
-Invoke a specific axis when you know which one you need:
+These commands remain available for direct invocation. Pass the task as
+the argument, or run the command alone to be asked for it.
 
 ```sh
 /shikigarasu:seiran   # strategy / decision framing

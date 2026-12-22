@@ -46,24 +46,53 @@ if ($RepoOnly) {
 } else {
     $skill = Get-Content -Raw $SkillPath
     $cases = [ordered]@{
-        'queue: delegate within available capacity, no fixed cap' = @('Delegate every substantive ready ticket', 'refill freed capacity', 'no fixed cap to total ticket count', 'without blocking authorized work')
-        'independent review: producer and reviewers differ' = @('fresh-context independent reviewer', 'producer and both reviewers must be different workers', 'They never close a ticket')
-        'convergence: collective ceiling on fix rounds' = @('two review passes', 'collective ticket ceiling', 'newly introduced findings do not reset')
-        'evidence: closure requires both passes on final result' = @('Close only after both passes', 'Never report success for a ticket that has not passed both closure gates')
+        'independent review: producer and required reviewers differ' = @('fresh-context independent reviewer', 'The producer and all required reviewers must be different workers', 'cannot count', 'They never close a ticket')
+        'review count: two passes without a verifiable frozen policy, and for high-risk work' = @('Without an applicable verifiable frozen native policy, require two review passes', 'requires two independent review passes')
+        'convergence: collective ceiling on fix rounds' = @('collective ticket ceiling of two fix rounds', 'newly introduced findings do not reset')
+        'evidence: closure requires every required pass on the final result' = @('Close only after all required passes have evaluated the final result', 'Never report success for a ticket that has not passed its required closure gates')
     }
 
+    $sharedFailed = 0
     foreach ($case in $cases.GetEnumerator()) {
         $missing = @($case.Value | Where-Object { -not $skill.Contains($_) })
         if ($missing.Count) {
             Write-Output "FAIL: $($case.Key)"
             $missing | ForEach-Object { Write-Output "  missing: $_" }
             $failed++
+            $sharedFailed++
         } else {
             Write-Output "PASS: $($case.Key)"
         }
     }
 
-    Write-Output "$($cases.Count - $failed)/$($cases.Count) contract cases passed"
+    # Queue rule: accept the conditional-dispatch form or the form that separates
+    # delegating the work from delegating its review. Each form must be complete;
+    # a draft that mixes them or drops its own condition matches neither.
+    $queueCommon = @('no fixed cap to total ticket count', 'without blocking authorized work')
+    $queueForms = [ordered]@{
+        'conditional dispatch' = @('Dispatch a ready ticket only when its outcome needs disjoint work, a dependency handoff, required independent review, or an explicitly requested native worker', 'Keep bounded context-sensitive work inline', 'within currently available capacity and refill freed capacity')
+        'work and review delegated separately' = @('Keep bounded context-sensitive work inline, including requested checks', 'Delegate the work itself only when the outcome needs disjoint work, a dependency handoff, or an explicitly requested native worker', 'If required independent review is the sole reason to delegate, dispatch only the reviewers', 'within available capacity as slots open')
+    }
+    $queueMatched = $null
+    foreach ($form in $queueForms.GetEnumerator()) {
+        $formMissing = @($form.Value | Where-Object { -not $skill.Contains($_) })
+        if (-not $formMissing.Count -and -not $queueMatched) { $queueMatched = $form.Key }
+    }
+    $queueMissing = @($queueCommon | Where-Object { -not $skill.Contains($_) })
+    $queueRetired = $skill.Contains('Delegate every substantive ready ticket')
+    if ($queueMatched -and -not $queueMissing.Count -and -not $queueRetired) {
+        Write-Output "PASS: queue: delegation is conditional, within capacity, no fixed cap ($queueMatched)"
+    } else {
+        Write-Output 'FAIL: queue: delegation is conditional, within capacity, no fixed cap'
+        if (-not $queueMatched) { Write-Output '  missing: one complete queue form (conditional dispatch, or work and review delegated separately)' }
+        $queueMissing | ForEach-Object { Write-Output "  missing: $_" }
+        if ($queueRetired) { Write-Output '  retired: Delegate every substantive ready ticket' }
+        $failed++
+        $sharedFailed++
+    }
+
+    $sharedTotal = $cases.Count + 1
+    Write-Output "$($sharedTotal - $sharedFailed)/$sharedTotal contract cases passed"
 }
 if ($DispatchPath) {
     $dispatch = Get-Content -Raw $DispatchPath
@@ -71,7 +100,7 @@ if ($DispatchPath) {
         'dispatch is self-contained and capacity-aware' = @('currently available subagent slots', 'Refill freed slots', 'no fixed cap', 'without blocking authorized work', 'do not stack Kishi flows')
         'dispatch preserves persistence and external boundaries' = @('/goal', 'irreversible external action', 'when available', 'report the unsupported persistence requirement')
         'dispatch uses one capable coordinator' = @('main session applies the Kishi coordinator protocol directly', 'exactly one `claude --agent kishi -p', 'Never start one CLI process per ticket', 'Detached only when explicitly requested', 'does not invoke Kishi as a nested')
-        'dispatch is outcome-shaped and Soen is evidence-gated' = @('outcome-shaped', 'multiple substantive roles', 'does not by itself require a subagent or the coordinator', 'routes to genen even when it looks small', 'explicit user override, not an inferred', 'explicitly inline', 'no fixed six-axis sequence', 'Domain curiosity or document-only analysis alone does not trigger Soen', 'pass/fail', 'time/resource limits', 'stop condition')
+        'dispatch is outcome-shaped and Soen is evidence-gated' = @('outcome-shaped', 'multiple substantive roles', 'does not by itself require a subagent or the coordinator', 'is not by itself a reason to dispatch an implementer', 'dispatch only the reviewer', 'explicit user override, not an inferred', 'explicitly inline', 'no fixed six-axis sequence', 'Domain curiosity or document-only analysis alone does not trigger Soen', 'pass/fail', 'time/resource limits', 'stop condition')
     }
     foreach ($case in $dispatchCases.GetEnumerator()) {
         $missing = @($case.Value | Where-Object { -not $dispatch.Contains($_) })
@@ -214,8 +243,13 @@ if ($RepoOnly) {
     $claudeSharedSkill = Join-Path $HOME '.claude/skills/shikigarasu-common/SKILL.md'
     if ((Test-Path $claudeSharedSkill) -and (Get-Content -Raw $claudeSharedSkill).Contains('name: shikigarasu-common')) { Write-Output 'PASS: Claude runtime skills carries shikigarasu-common' } else { Write-Output 'FAIL: Claude runtime skills carries shikigarasu-common'; $failed++ }
 
-    $dotclaudeSharedSkill = 'C:/Code/dotclaude/agent-skills/shikigarasu-common/SKILL.md'
-    $dotclaudeOldSkill = 'C:/Code/dotclaude/agent-skills/shikigarasu'
+    # Windows uses the system drive. Unix checkouts live under the user's home.
+    $checkoutBase = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+        [System.IO.Path]::GetPathRoot([System.Environment]::SystemDirectory)
+    } else { $HOME }
+    $dotclaudeRoot = Join-Path $checkoutBase 'Code/dotclaude'
+    $dotclaudeSharedSkill = Join-Path $dotclaudeRoot 'agent-skills/shikigarasu-common/SKILL.md'
+    $dotclaudeOldSkill = Join-Path $dotclaudeRoot 'agent-skills/shikigarasu'
     if ((Test-Path $dotclaudeSharedSkill) -and -not (Test-Path $dotclaudeOldSkill)) { Write-Output 'PASS: dotclaude mirrors shikigarasu-common, old identity gone' } else { Write-Output 'FAIL: dotclaude mirrors shikigarasu-common, old identity gone'; $failed++ }
 
     $claudeOldSkill = Join-Path $HOME '.claude/skills/shikigarasu'

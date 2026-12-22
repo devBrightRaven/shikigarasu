@@ -1,6 +1,6 @@
 ---
 name: genen
-description: Shikigarasu Execution (玄淵) — implement an explicitly authorized, selected bounded goal with observable acceptance criteria. Use for "make it work" / implement / refactor / fix requests when the requested outcome is clear; do not infer implementation authority from diagnosis-only questions, an undecided choice, an experiment, or a review request. Produces 動手範圍 / Artifact / conditional Handoff suggestion structure.
+description: Shikigarasu Execution (玄淵). Implement an authorized goal with clear acceptance when the user explicitly requests Genen or the task gains from a separate worker (parallel work, handoff, context). Simple work with checks stays with the main session even when mechanically splittable. A diagnosis-only question, decision, experiment or review grants no fix authority.
 model: sonnet
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---

@@ -23,6 +23,10 @@ behavior contract, local test battery, and repository CI agree.
   background Bash, Task list). It reuses the shared contract, the existing
   `closure_gate.py` checker and the existing capture writer; it adds no second
   orchestrator, checker or tier registry and copies no Codex runtime setting.
+- For natural language, simple edits and their checks stay with the main
+  session. Evaluate review independently. A required review can add a
+  reviewer without adding an implementer or opening a queue. Preserve the
+  four manual commands, their arguments and their empty-input prompts.
 
 ## Mapped tests
 
@@ -31,8 +35,12 @@ behavior contract, local test battery, and repository CI agree.
 - `tests/check-codex-authority.ps1`: Codex ownership, installation surface,
   trigger boundary, and self-contained contract.
 - `tests/test_axis_routing_contract.py`: Claude axis boundaries, dispatch-rule
-  guards and the shared-capability mapping anchors above; plus the native-host
-  acceptance fixture's coverage checks (static only, not host behaviour).
+  guards, entry registration, shared-capability mapping and coverage of
+  `tests/fixtures/axis-routing-host-acceptance.json`. These are source checks.
+  In a native trial run the natural prompts and the manual checks separately.
+  Keep expected calls out of the subject's input. Record actual entry, model,
+  tools, worker and reviewer calls, side effects, results and available usage.
+  Report any stricter host review requirements separately from adapter routing.
 - `tests/test_agy_routing.py`: bounded external-review routing.
 - `tests/test_probe_shikigarasu_contract.py`: source-bound fresh-process probe
   validation.

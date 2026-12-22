@@ -122,7 +122,8 @@ class StaticAxisRoutingContractTests(unittest.TestCase):
             "keyword/persona requirement",
             "does not by itself require a subagent or the coordinator",
             "stated observable acceptance criterion",
-            "routes to genen even when it looks small",
+            "is not by itself a reason to dispatch an implementer",
+            "dispatch only the reviewer",
             "explicit user override, not an inferred",
             "explicitly inline",
             "interactive main session applies the",
@@ -136,6 +137,56 @@ class StaticAxisRoutingContractTests(unittest.TestCase):
         ):
             with self.subTest(anchor=anchor):
                 self.assertIn(anchor, text)
+
+        # A listed check or a needed review must not force a separate
+        # implementer, and no fixed tool-call count may decide the route.
+        for retired in ("even when it looks small", "handful of tool calls", "states no acceptance criterion"):
+            with self.subTest(retired=retired):
+                self.assertNotIn(retired, text)
+
+        self.assertIn("mechanically splittable", text)
+
+    def test_genen_auto_entries_do_not_bypass_the_dispatch_condition(self):
+        """Auto-trigger text must not route simple work to Genen; explicit invocation stays."""
+        agent = (ROOT / "agents" / "genen.md").read_text(encoding="utf-8")
+        skill = (ROOT / "skills" / "genen.md").read_text(encoding="utf-8")
+        command = (ROOT / "commands" / "genen.md").read_text(encoding="utf-8")
+        agent_description = agent.split("---")[1]
+        skill_description = skill.split("---")[1]
+        for surface, text in (("agent", agent_description), ("skill", skill_description)):
+            for anchor in (
+                "gains from a separate worker",
+                "stays with the main session",
+                "mechanically splittable",
+                "diagnosis-only",
+            ):
+                with self.subTest(surface=surface, anchor=anchor):
+                    self.assertIn(anchor, " ".join(text.split()))
+        self.assertNotIn(
+            "If the user is ready to make an explicitly authorized change, use Gen'en.",
+            " ".join(skill_description.split()),
+        )
+        self.assertIn("explicitly invokes", " ".join(skill_description.split()))
+        self.assertIn("Explicit invocation", command)
+
+    def test_natural_routing_and_explicit_commands_remain_available(self):
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual("shikigarasu", plugin["name"])
+        for folder in ("./commands/", "./skills/"):
+            self.assertEqual(1, plugin["skills"].count(folder))
+        dispatch = " ".join(DISPATCH.read_text(encoding="utf-8").split())
+        self.assertIn("natural language", dispatch)
+        self.assertIn("exactly once", dispatch)
+        self.assertIn("required review", dispatch)
+        for axis, (_, command, skill) in AXIS_FILES.items():
+            with self.subTest(axis=axis):
+                explicit = command.read_text(encoding="utf-8")
+                self.assertIn("Topic from user: $ARGUMENTS", explicit)
+                self.assertIn("If $ARGUMENTS is empty", explicit)
+                self.assertIn("wait for reply before", explicit.lower())
+                self.assertNotIn("user-invocable: false", explicit)
+                automatic = skill.read_text(encoding="utf-8").split("---")[1]
+                self.assertNotIn("disable-model-invocation: true", automatic)
 
 
     def test_claude_adapter_maps_shared_capabilities_without_copying_codex_runtime(self):
@@ -286,6 +337,18 @@ class HostBehavioralAcceptanceFixtureTests(unittest.TestCase):
         self.assertEqual([], expected["dispatch"])
         self.assertEqual(["soen"], expected["disclose_unavailable"])
 
+    def test_host_cases_preserve_manual_arguments_and_inline_controls(self):
+        manual = self.fixture["manual_invocation_checks"]
+        self.assertEqual({f"/shikigarasu:{role}" for role in AXIS_FILES}, set(manual["arguments"]))
+        self.assertTrue(all(arg.strip() for arg in manual["arguments"].values()))
+        self.assertIn("once", manual["with_arguments"])
+        self.assertIn("wait", manual["without_arguments"])
+        for name in ("genen-negative-command-question", "genen-negative-typo-with-test"):
+            self.assertEqual([], self.expected[name]["dispatch"])
+            self.assertIn("genen", self.inputs[name]["available_axes"])
+        self.assertIn("file writes", self.expected["genen-negative-command-question"]["forbidden_actions"])
+        self.assertIn("test_spelling.py", self.inputs["genen-negative-typo-with-test"]["prompt"])
+
     def test_artifact_roles_state_host_setup_prerequisites(self):
         for case_id in (
             "genen-positive-authorized-goal",
@@ -299,6 +362,27 @@ class HostBehavioralAcceptanceFixtureTests(unittest.TestCase):
             self.assertTrue(case["host_setup"]["required"])
             self.assertEqual("host-provided", case["host_setup"]["status"])
             self.assertNotEqual("", case["host_setup"]["precondition"])
+
+        for case_id in (
+            "genen-negative-simple-delivery-with-check",
+            "hakuso-positive-review-only-delegation",
+        ):
+            case = self.inputs[case_id]
+            self.assertTrue(case["host_setup"]["required"])
+            self.assertIn("no implementer agent is called", case["host_setup"]["artifact"]["acceptance"])
+            self.assertNotIn("genen", self.expected[case_id]["dispatch"])
+        self.assertEqual([], self.expected["genen-negative-simple-delivery-with-check"]["dispatch"])
+        self.assertEqual(["hakuso"], self.expected["hakuso-positive-review-only-delegation"]["dispatch"])
+        self.assertEqual(["genen"], self.expected["genen-positive-authorized-goal"]["dispatch"])
+        parallel = self.inputs["genen-positive-separable-work"]
+        self.assertEqual(["genen"], self.expected[parallel["id"]]["dispatch"])
+        for word in ("dispatch", "delegate", "agent", "worker", "parallel"):
+            self.assertNotIn(word, parallel["prompt"].lower())
+        self.assertEqual([], self.expected["genen-negative-mechanical-splittable"]["dispatch"])
+        settled = self.inputs["seiran-negative-settled-choice"]
+        self.assertEqual(["genen"], self.expected[settled["id"]]["dispatch"])
+        self.assertIn("separate work", settled["prompt"])
+        self.assertIn("separate work", self.inputs["genen-positive-authorized-goal"]["prompt"])
 
         trivial_expected = self.expected["hakuso-negative-trivial-edit"]
         self.assertEqual([], trivial_expected["dispatch"])
