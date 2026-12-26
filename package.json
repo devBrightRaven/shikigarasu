@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.3.0",
   "scripts": {
-    "test": "node tests/run.mjs"
+    "test": "node tests/run.mjs",
+    "test:closure": "python -X utf8 tests/test_closure_gate.py"
   }
 }
