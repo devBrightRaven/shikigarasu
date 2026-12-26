@@ -10,6 +10,23 @@ behavior contract, local test battery, and repository CI agree.
   for the positive trigger cases documented in its skill.
 - Queue state, tiered independent review, convergence ceilings, authority
   boundaries, and evidence reporting remain explicit and testable.
+- **Progress after two fixes.** A clean ticket needs no extra work. If a
+  blocker remains, assess it before any further fix. A separately pinned
+  round-two manifest can support one narrower third fix when a verified
+  repair, a different reproducible blocker, a changed strategy and the
+  original scope and budget justify it. Round three also needs the saved
+  round-two decision and a changed reviewed file. A command without a result
+  is not a failure. A timeout or incomplete run requires diagnosis even when
+  it reports zero failures. Check both the receipt and its individual checks
+  at the checkpoint and before closure. Stop on regressions, repeated failures
+  without progress, unknown limits or a stricter host policy.
+- **Final evidence.** A continuation decision never closes a ticket.
+  Preserve scope, findings, prior evidence and the frozen review policy.
+  Require the original counterexample to pass and independent review of
+  the final artifact. Never grant a fourth round or reset a retry limit.
+- **Feedback.** A host may use a bounded result for an already tracked
+  task. The checker does not access a store, create an observation, adopt
+  advice, authorize side effects or establish that a lesson helped.
 - Required independent review excludes the work-order author, coordinator
   and producer, including outside a queue. Advice cannot satisfy a required
   pass. The coordinator verifies roles and event order from source evidence.
@@ -71,7 +88,10 @@ behavior contract, local test battery, and repository CI agree.
 
 ## Gates
 
-- `tests/test_closure_gate.py`: reusable spec, behavioral TDD, artifact and independent-review closure checks; negative evidence must block without mutating a queue.
+- `npm run test:closure` runs `tests/test_closure_gate.py` for the frozen spec,
+  behavioral TDD, final artifact, independent review and convergence checks.
+  Exercise both the call to continue and the final check. Invalid or stale
+  evidence must block without mutating a queue.
 - `tests/test_test_runner.py`: durable test launch/status, output capture, failures, timeout and run-directory collision handling. A run handle is not success; inspect its terminal result.
 - Spec-driven integration must map the approved requirements to tickets and raw evidence. The checker cannot establish receipt authenticity, actual model identity, crash recovery, or OS containment.
 

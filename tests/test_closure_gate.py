@@ -129,7 +129,7 @@ class ClosureFixture:
             "phase": phase,
             "checks": [
                 {
-                    "command": f"run {slice_id} {phase.lower()}",
+                    "command": f"run {slice_id}",
                     "exit_code": exit_code,
                     "failures": failures,
                     "observed": observed,
@@ -157,6 +157,394 @@ class ClosureFixture:
         path = self.root / name
         self.write_json(path, policy)
         return path
+
+
+class ConvergenceTests(unittest.TestCase):
+    """One pinned checkpoint, rechecked on the final artifact."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        f = self.f = ClosureFixture(Path(temp.name))
+        self.m = f.manifest
+        policy = dict(tier=2, count=2, reason="launch safety", frozen=True, high_risk=True)
+        self.baseline = f.save_review_baseline(policy)
+        self.red = f.root / "race-red.json"
+        f.write_json(self.red, f.receipt("race", "RED", 1, 1, ["two launches"]))
+        self.plan = dict(
+            progress="slice-a", counterexample={"path": self.red.name, "sha256": digest(self.red)},
+            cause="second listing hid an active owner", tried="check owner before listing",
+            next_change="use one listing for both checks", in_scope=True, retry_allowed=True,
+            regression=False, budget=dict(unit="seconds", remaining=120, needed=90))
+        self.m.update(ticket_id="work-1", review_policy=policy, collective_fix_rounds=2,
+                      findings=[dict(id="slice-a", severity="Important", status="resolved"),
+                                dict(id="race", severity="Important", status="open")],
+                      convergence=self.plan)
+        for ref in self.m["evidence"]["slices"][0]["receipts"]:
+            ref["sha256"] = digest(f.root / ref["path"])
+        self.prior = f.save_manifest("second.json")
+        self.pin = digest(self.prior)
+        self.saved = f.root / "coordinator" / "second-result.json"
+
+    def evaluate(self, pin=None):
+        argv = [sys.executable, str(SCRIPT), str(self.f.save_manifest()),
+                "--review-baseline", str(self.baseline)]
+        if pin:
+            argv.extend(["--round-two-digest", pin])
+        if self.saved.exists():
+            argv.extend(["--round-two-result", str(self.saved)])
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+        self.assertTrue(proc.stdout, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertEqual(proc.returncode, result["exit_code"])
+        self.assertNotIn("gate.internal", [item["code"] for item in result["reasons"]])
+        return result
+
+    def finish_fix(self):
+        """Save what the round-two check really said, then apply the third fix over the same paths."""
+        f = self.f
+        f.write_json(self.saved, self.evaluate(self.pin))
+        self.m.pop("convergence")
+        self.m["collective_fix_rounds"] = 3
+        self.m["findings"][1]["status"] = "resolved"
+        evidence = self.m["evidence"]
+        evidence["round_two"] = {"path": self.prior.name}
+        f.write_json(f.root / "race-green.json", f.receipt("race", "GREEN", observed=["one launch"]))
+        evidence["slices"].append(dict(id="race", requirement_ids=["REQ-B"],
+                                       receipts=[{"path": self.red.name}, {"path": "race-green.json"}]))
+        f.member.write_text("print('fixed')\n", encoding="utf-8")
+        artifact = self.m["contract"]["artifact"]
+        artifact["files"]["src/main.py"] = digest(f.member)
+        f.write_json(f.artifact_descriptor, {"files": artifact["files"]})
+        artifact["sha256"] = digest(f.artifact_descriptor)
+        for ref in self.m["reviewers"]:
+            f.write_json(f.root / ref["path"], f.review(ref["id"], artifact["sha256"]))
+
+    def test_clean_second_needs_no_extra_evidence(self):
+        self.m.pop("convergence")
+        self.m["findings"] = []
+        result = self.evaluate()
+        self.assertEqual(result["verdict"], "CLOSABLE")
+        self.assertNotIn("convergence", result)
+
+    def test_two_is_a_checkpoint_and_three_needs_new_evidence(self):
+        self.assertEqual(self.evaluate().get("convergence", {}).get("action"), "reflect")
+        result = self.evaluate(self.pin)
+        self.assertEqual((result["verdict"], result["exit_code"]), ("BLOCKED", 2))
+        self.assertEqual(result["convergence"]["action"], "continue_once")
+        self.assertFalse(result["claims"]["queue_mutated"])
+        self.finish_fix()
+        self.assertEqual(self.evaluate()["verdict"], "BLOCKED")
+        result = self.evaluate(self.pin)
+        self.assertEqual(result["verdict"], "CLOSABLE", result["reasons"])
+        self.assertEqual(result["convergence"]["action"], "review_ready")
+        self.assertEqual(digest(self.prior), self.pin)
+        self.m["collective_fix_rounds"] = 4
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "BLOCKED")
+
+    def test_no_blind_retries_or_expansion(self):
+        for key, value in [
+            ("progress", "race"), ("cause", "  "), ("next_change", self.plan["tried"].upper()),
+            ("in_scope", False), ("retry_allowed", 1), ("regression", True),
+            ("budget", dict(unit="seconds", remaining=20, needed=21)),
+            ("budget", dict(unit="seconds", remaining=True, needed=1)),
+            ("budget", dict(unit="seconds", remaining=0, needed=0)),
+            ("counterexample", {"path": self.red.name, "sha256": "a"*64}),
+        ]:
+            with self.subTest(key=key, value=value):
+                original = self.plan[key]
+                self.plan[key] = value
+                result = self.evaluate(digest(self.f.save_manifest()))
+                self.assertEqual(result["verdict"], "BLOCKED")
+                self.assertIn(result["convergence"]["action"], {"diagnose", "stop"})
+                self.plan[key] = original
+
+    def test_pinned_final_rejects_swaps_and_downgrade(self):
+        self.finish_fix()
+        m = self.m
+        for owner, key, replacement in [
+            (m, "ticket_id", "work-2"), (m, "findings", m["findings"][:1]),
+            (m, "reviewers", m["reviewers"][:1]),
+            (m["findings"][1], "severity", "Minor"), (m["findings"][1], "status", "open"),
+            (m["evidence"], "slices", m["evidence"]["slices"][:1]),
+            (m["evidence"], "round_two", {"path": "manifest.json"}),
+            (m["review_policy"], "tier", 0), (m, "collective_fix_rounds", 1),
+        ]:
+            with self.subTest(key=key):
+                original = owner[key]
+                owner[key] = replacement
+                self.assertEqual(self.evaluate(self.pin)["verdict"], "BLOCKED")
+                owner[key] = original
+        self.assertEqual(self.evaluate("0"*64)["verdict"], "BLOCKED")
+        self.f.write_json(self.red, self.f.receipt("race", "RED", 1, 1, ["substituted"]))
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "BLOCKED")
+
+
+    def pinned(self):
+        return self.evaluate(digest(self.f.save_manifest()))
+
+    def test_checkpoint_accepts_honest_failures_but_not_broken_evidence(self):
+        f = self.f
+        review, requirement = f.root / "evidence/reviewer-a.json", f.root / "evidence/REQ-B.json"
+        artifact = self.m["contract"]["artifact"]["sha256"]
+        f.write_json(review, dict(f.review("reviewer-a", artifact), verdict="block"))
+        f.write_json(requirement, dict(f.receipt("x", "RED", 1, 1, ["two launches"]), requirement_id="REQ-B"))
+        self.assertEqual(self.pinned()["convergence"]["action"], "continue_once")
+        for path, broken in [
+            (review, dict(f.review("reviewer-a", artifact), independent=False)),
+            (review, f.review("reviewer-a", "0" * 64)),
+            (requirement, dict(requirement_id="REQ-B", checks=[])),
+            (f.member, {"changed": "after the review"}),
+        ]:
+            with self.subTest(path=path.name):
+                before = path.read_bytes()
+                f.write_json(path, broken)
+                self.assertEqual(self.pinned()["convergence"]["action"], "diagnose")
+                path.write_bytes(before)
+
+    def repin(self):
+        self.prior = self.f.save_manifest("second.json")
+        self.pin = digest(self.prior)
+
+    def assert_no_third_round(self, code):
+        """Neither the round-two check nor a completed final manifest may pass."""
+        self.repin()
+        second = self.evaluate(self.pin)
+        self.assertEqual(second["convergence"], dict(action="diagnose", rounds=2))
+        self.assertIn(code, [reason["code"] for reason in second["reasons"]])
+        self.finish_fix()
+        final = self.evaluate(self.pin)
+        self.assertEqual((final["verdict"], final["convergence"]["action"]), ("BLOCKED", "stop"))
+        self.assertIn("round_two.result", [reason["code"] for reason in final["reasons"]])
+
+    def test_late_reviewer_cannot_repair_the_checkpoint(self):
+        late = self.m["reviewers"].pop()
+        self.repin()
+        self.assertEqual(self.evaluate(self.pin)["convergence"]["action"], "diagnose")
+        self.m["reviewers"].append(late)
+        self.finish_fix()  # evaluates a manifest that is no longer the pinned one
+        codes = [reason["code"] for reason in self.evaluate(self.pin)["reasons"]]
+        self.assertEqual(codes, ["round_two.result", "fix_rounds"])
+
+    def test_reviewer_without_a_usable_verdict_gives_no_third_round(self):
+        for index, change in enumerate((dict(independent=False), dict(verdict="not-evaluated"), dict(verdict=None),
+                                        dict(checks=[dict(command="r", exit_code=1, failures=1, observed=["x"])]))):
+            with self.subTest(change=change):
+                if index:
+                    self.setUp()
+                path = self.f.root / "evidence/reviewer-a.json"
+                self.f.write_json(path, {**json.loads(path.read_bytes()), **change})
+                self.assert_no_third_round("reviewer-1.checks" if "checks" in change else "reviewer-1.independent")
+
+    def test_a_command_without_a_result_is_not_a_failure(self):
+        cases = ((127, 0), (1, 0), (124, 0), (127, 1), (124, 1), (125, 1),
+                 (-9, 1), (137, 1), (143, 1), (9009, 1))
+        for exit_code, failures in cases:
+            for target in ("counterexample", "progress", "requirement", "integration", "reviewer"):
+                with self.subTest(target=target, exit_code=exit_code, failures=failures):
+                    self.setUp()
+                    f, slices = self.f, self.m["evidence"]["slices"]
+                    if target in ("integration", "reviewer"):
+                        name = "integration" if target == "integration" else "reviewer-a"
+                        path = f.root / "evidence" / (name + ".json")
+                        receipt = json.loads(path.read_bytes())
+                        receipt["checks"][0].update(exit_code=exit_code, failures=failures)
+                        if target == "reviewer":
+                            receipt["verdict"] = "block"
+                        f.write_json(path, receipt)
+                        code = "integration.checks" if target == "integration" else "reviewer-1.checks"
+                    elif target == "requirement":
+                        red = f.receipt("x", "RED", exit_code, failures, ["no result"])
+                        f.write_json(f.root / "evidence/REQ-B.json", dict(red, requirement_id="REQ-B"))
+                        code = "requirement.REQ-B.checks"
+                    elif target == "progress":
+                        reference = slices[0]["receipts"][0]
+                        f.write_json(f.root / reference["path"], f.receipt("slice-a", "RED", exit_code, failures, ["no result"]))
+                        reference["sha256"] = digest(f.root / reference["path"])
+                        code = "convergence.progress.result"
+                    else:
+                        f.write_json(self.red, f.receipt("race", "RED", exit_code, failures, ["no result"]))
+                        self.plan["counterexample"]["sha256"] = digest(self.red)
+                        code = "convergence.counterexample.result"
+                    self.assert_no_third_round(code)
+
+    def test_interrupted_check_cannot_hide_behind_an_ordinary_failure(self):
+        for interruption in (dict(timed_out=True), dict(status="timed_out"), dict(terminal=False)):
+            with self.subTest(interruption=interruption):
+                self.setUp()
+                evidence = json.loads(self.red.read_bytes())
+                check = evidence["checks"][0]
+                evidence["checks"].append({**check, **interruption})
+                self.f.write_json(self.red, evidence)
+                self.plan["counterexample"]["sha256"] = digest(self.red)
+                self.assert_no_third_round("convergence.counterexample.checks")
+
+    def test_zero_counts_do_not_complete_an_unfinished_run(self):
+        for final in (False, True):
+            for name, nested, marker in (
+                ("green", False, dict(timed_out=True)),
+                ("reviewer-a", True, dict(terminal=False)),
+                ("REQ-B", False, dict(status="running")),
+                ("integration", True, dict(status="uncertain")),
+                ("green", True, dict(status="started")),
+                ("integration", False, dict(status="failed")),
+            ):
+                with self.subTest(final=final, name=name, marker=marker):
+                    self.setUp()
+                    if final:
+                        self.finish_fix()
+                    green = self.m["evidence"]["slices"][-1]["receipts"][1]
+                    path = self.f.root / (green["path"] if name == "green" else f"evidence/{name}.json")
+                    data = json.loads(path.read_bytes())
+                    (data["checks"][0] if nested else data).update(marker)
+                    self.f.write_json(path, data)
+                    if not final:
+                        if name == "green":
+                            green["sha256"] = digest(path)
+                        self.repin()
+                    result = self.evaluate(self.pin)
+                    self.assertEqual(result["verdict"], "BLOCKED")
+                    self.assertEqual(result["convergence"]["action"], "stop" if final else "diagnose")
+                    self.assertTrue(any(r["code"].endswith(".checks") for r in result["reasons"]))
+
+    def test_completed_runner_status_agrees_with_the_counts(self):
+        green = self.m["evidence"]["slices"][0]["receipts"][1]
+        for path, ref, status in ((self.red, self.plan["counterexample"], "failed"),
+                                  (self.f.root / green["path"], green, "passed")):
+            data = json.loads(path.read_bytes())
+            data.update(terminal=True, timed_out=False, status=status)
+            data["checks"][0]["status"] = status
+            self.f.write_json(path, data)
+            ref["sha256"] = digest(path)
+        self.repin()
+        self.assertEqual(self.evaluate(self.pin)["convergence"]["action"], "continue_once")
+        self.finish_fix()
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "CLOSABLE")
+
+    def test_saved_result_must_be_the_decision_for_this_manifest(self):
+        self.finish_fix()
+        good = json.loads(self.saved.read_bytes())
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "CLOSABLE")
+        decision = good["convergence"]
+        for bad in ({}, dict(good, verdict="CLOSABLE"), dict(good, convergence=None),
+                    dict(good, convergence=dict(decision, action="diagnose")),
+                    dict(good, convergence=dict(decision, manifest_sha256="0" * 64))):
+            with self.subTest(bad=bad.get("convergence")):
+                self.f.write_json(self.saved, bad)
+                self.assertEqual(self.evaluate(self.pin)["verdict"], "BLOCKED")
+        self.saved.unlink()
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "BLOCKED")
+
+    def finish_with(self, files, descriptor=None):
+        artifact = self.m["contract"]["artifact"]
+        artifact["files"] = files
+        self.f.artifact_descriptor.write_text(json.dumps(descriptor or {"files": files}), encoding="utf-8")
+        artifact["sha256"] = digest(self.f.artifact_descriptor)
+        for ref in self.m["reviewers"]:
+            self.f.write_json(self.f.root / ref["path"], self.f.review(ref["id"], artifact["sha256"]))
+        result = self.evaluate(self.pin)
+        return result["verdict"], [reason["code"] for reason in result["reasons"]]
+
+    def test_third_fix_changes_a_reviewed_file_not_its_description(self):
+        f = self.f
+        old, other, extra = f.member.read_text(encoding="utf-8"), f.root / "src/other.py", f.root / "src/extra.py"
+        other.write_text("other\n", encoding="utf-8")
+        before = {"src/main.py": digest(f.member), "src/other.py": digest(other)}
+        f.write_json(f.artifact_descriptor, {"files": before})
+        self.m["contract"]["artifact"].update(files=dict(before), sha256=digest(f.artifact_descriptor))
+        for ref in self.m["reviewers"]:
+            f.write_json(f.root / ref["path"], f.review(ref["id"], digest(f.artifact_descriptor)))
+        self.repin()
+        self.finish_fix()
+        f.member.write_text(old, encoding="utf-8")
+        extra.write_text("extra\n", encoding="utf-8")
+        main, rest = before["src/main.py"], before["src/other.py"]
+        blocked = ("BLOCKED", ["round_two.artifact", "fix_rounds"])
+        for label, files, descriptor in [
+            ("layout", before, None),
+            ("description", before, {"files": before, "note": "third fix"}),
+            ("order", dict(reversed(before.items())), None),
+            ("spelling", {"./src/main.py": main, "src/../src/other.py": rest}, None),
+            ("digest case", {name: value.upper() for name, value in before.items()}, None),
+            ("listed one more", {**before, "src/extra.py": digest(extra)}, None),
+            ("listed one less", {"src/main.py": main}, None),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(self.finish_with(files, descriptor), blocked)
+        moved = f.root / "src/moved.py"
+        other.rename(moved)
+        self.assertEqual(self.finish_with({"src/main.py": main, "src/moved.py": rest}), blocked)
+        self.assertEqual(self.finish_with({"src/main.py": main}), ("CLOSABLE", []), "a reviewed file was deleted")
+        moved.rename(other)
+        f.member.write_text("print('fixed')\n", encoding="utf-8")
+        self.assertEqual(self.finish_with({"src/main.py": digest(f.member)})[0], "BLOCKED", "other.py left the inventory")
+        self.assertEqual(self.finish_with({**before, "src/main.py": digest(f.member)}), ("CLOSABLE", []))
+
+    def test_checkpoint_needs_one_blocker_bound_receipts_and_a_review_policy(self):
+        m, findings = self.m, self.m["findings"]
+        findings.append(dict(id="other", severity="Critical", status="open"))
+        self.assertEqual(self.pinned()["convergence"]["action"], "stop")
+        findings.pop()
+        reference = m["evidence"]["slices"][0]["receipts"][1]
+        kept = reference.pop("sha256")
+        self.assertEqual(self.pinned()["convergence"]["action"], "diagnose")
+        reference["sha256"] = kept
+        self.assertEqual(self.evaluate("0" * 64)["convergence"]["action"], "stop")
+        # A manifest without a frozen policy keeps the previous two-round limit.
+        policy = m.pop("review_policy")
+        result = self.pinned()
+        self.assertEqual(result["verdict"], "BLOCKED")
+        self.assertNotIn("convergence", result)
+        # Nobody would review the third fix.
+        m["review_policy"], m["reviewers"] = dict(policy, tier=0, count=0, high_risk=False), []
+        self.f.write_json(self.baseline, m["review_policy"])
+        self.assertEqual(self.pinned()["convergence"]["action"], "stop")
+
+    def test_final_is_bound_to_the_ticket_history_and_counterexample(self):
+        self.finish_fix()
+        m, f = self.m, self.f
+        artifact, added = m["contract"]["artifact"], m["evidence"]["slices"][1]
+        green = f.root / "race-green.json"
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "CLOSABLE")
+        cases = [
+            (m, "producers", ["someone-else"], "round_two.producers"),
+            (m, "findings", m["findings"] + [dict(id="late", severity="Important", status="resolved")], "round_two.findings"),
+            (m["contract"], "requirement_ids", ["REQ-B", "REQ-A"], "round_two.contract"),
+            (artifact, "files", json.loads(self.prior.read_bytes())["contract"]["artifact"]["files"], "round_two.artifact"),
+            (added, "id", "another", "round_two.counterexample"),
+            (added, "receipts", m["evidence"]["slices"][0]["receipts"], "round_two.counterexample"),
+        ]
+        for owner, key, replacement, code in cases:
+            with self.subTest(code=code, key=key):
+                original = owner[key]
+                owner[key] = replacement
+                result = self.evaluate(self.pin)
+                self.assertIn(code, [reason["code"] for reason in result["reasons"]])
+                self.assertEqual(result["convergence"]["action"], "stop")
+                owner[key] = original
+        easier = f.receipt("race", "GREEN", observed=["one launch"])
+        easier["checks"][0]["command"] = "run something easier"
+        f.write_json(green, easier)
+        codes = [reason["code"] for reason in self.evaluate(self.pin)["reasons"]]
+        self.assertEqual(codes, ["round_two.counterexample", "fix_rounds"])
+        f.write_json(green, f.receipt("race", "RED", 1, 1, ["two launches"]))
+        self.assertEqual(self.evaluate(self.pin)["verdict"], "BLOCKED")
+
+    def test_tracked_task_labels_pass_through_unchanged_or_not_at_all(self):
+        task = dict(task_id="trial-1", scope_id="fixture", observation_id="obs_e3a4b5e62326d95a")
+        self.m["tracked_task"] = dict(task)
+        self.prior = self.f.save_manifest("second.json")
+        self.pin = digest(self.prior)
+        self.assertEqual(self.pinned()["convergence"],
+                         dict(action="continue_once", rounds=2, manifest_sha256=self.pin, task=task))
+        self.finish_fix()
+        self.assertEqual(self.evaluate(self.pin)["convergence"], dict(action="review_ready", rounds=3, task=task))
+        for value in (dict(task, task_id="trial-2"), dict(task, note="private"), dict(task, scope_id="/home/x"), None):
+            with self.subTest(value=value):
+                self.m["tracked_task"] = value
+                result = self.evaluate(self.pin)
+                self.assertEqual(result["verdict"], "BLOCKED")
+                self.assertNotIn("task", result["convergence"])
 
 
 class ClosureGateTests(unittest.TestCase):

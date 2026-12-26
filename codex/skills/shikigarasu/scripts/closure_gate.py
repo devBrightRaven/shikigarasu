@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -22,6 +23,16 @@ EXIT_BLOCKED = 2
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 FINDING_SEVERITIES = {"Critical", "Important", "Minor", "Info"}
 FINDING_STATUSES = {"open", "resolved", "closed"}
+BLOCKING_SEVERITIES = {"Critical", "Important"}
+PLAN_FIELDS = {
+    "progress", "counterexample", "cause", "tried", "next_change",
+    "in_scope", "retry_allowed", "regression", "budget",
+}
+TRACKED_TASK_FIELDS = {"task_id", "scope_id", "observation_id"}
+# In a third-fix decision, ambiguous wrapper, signal and platform statuses
+# require diagnosis. Never infer that a test ran from a failure count alone.
+TIMEOUT_EXIT = 124
+LABEL_RE = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
 REVIEWER_COUNTS = {0: 0, 1: 1, 2: 2}
 REVIEW_POLICY_FIELDS = ("tier", "count", "reason", "frozen", "high_risk", "gate_change")
 
@@ -73,9 +84,13 @@ class Gate:
         self.checks: list[dict[str, object]] = []
         self.reasons: list[dict[str, str]] = []
         self.review_policy: dict[str, object] | None = None
+        self.convergence: dict[str, object] | None = None
+        # False once anything fails other than a well-formed report of a failed result.
+        self.sound = True
 
-    def check(self, code: str, passed: bool, detail: str) -> bool:
+    def check(self, code: str, passed: bool, detail: str, *, outcome: bool = False) -> bool:
         passed = bool(passed)
+        self.sound = self.sound and (passed or outcome)
         self.checks.append({"name": code, "passed": passed, "detail": detail})
         if not passed:
             self.reasons.append({"code": code, "detail": detail})
@@ -116,18 +131,21 @@ class Gate:
         *,
         expect_zero: bool,
         expect_failure: bool = False,
+        outcome: bool = False,
     ) -> bool:
         """Validate the small raw command receipt shape.
 
         ``expect_failure`` is used only for a RED receipt.  A RED receipt must
         show at least one non-zero exit or positive failure count; GREEN and
-        acceptance receipts must show zero for both fields.
+        acceptance receipts must show zero for both fields.  ``outcome`` marks
+        receipts that an open blocker may honestly leave failing.
         """
 
         if not isinstance(value, dict) or not isinstance(value.get("checks"), list) or not value["checks"]:
             return self.check(label + ".checks", False, "evidence needs a non-empty checks array")
 
         problems: list[str] = []
+        failed: list[str] = []
         saw_failure = False
         for number, item in enumerate(value["checks"], 1):
             if not isinstance(item, dict):
@@ -146,35 +164,34 @@ class Gate:
             failures = item.get("failures")
             if not isinstance(failures, int) or isinstance(failures, bool) or failures < 0:
                 problems.append(f"check {number} has no non-negative integer failures")
-            elif failures:
-                saw_failure = True
+            elif expect_zero and failures:
+                failed.append(f"check {number} reports failures={failures!r}, expected 0")
 
             exit_code = item.get("exit_code")
             if not isinstance(exit_code, int) or isinstance(exit_code, bool):
                 problems.append(f"check {number} has no integer exit_code")
-            else:
-                if exit_code:
-                    saw_failure = True
-                if expect_zero and exit_code != 0:
-                    problems.append(f"check {number} returned exit_code {exit_code}, expected 0")
+            elif expect_zero and exit_code:
+                failed.append(f"check {number} returned exit_code {exit_code}, expected 0")
 
-        if expect_zero:
-            for number, item in enumerate(value["checks"], 1):
-                if isinstance(item, dict):
-                    failures = item.get("failures")
-                    if isinstance(failures, int) and not isinstance(failures, bool) and failures != 0:
-                        problems.append(f"check {number} reports failures={failures!r}, expected 0")
-        elif expect_failure and not saw_failure:
+            check_failed = bool(exit_code or failures)
+            saw_failure = saw_failure or check_failed
+            if not _completed(item, check_failed):
+                problems.append(f"check {number} has incomplete or inconsistent runner status")
+
+        if not _completed(value, saw_failure):
+            problems.append("receipt has incomplete or inconsistent runner status")
+        if expect_failure and not saw_failure:
             problems.append("RED evidence must show a non-zero exit_code or positive failures")
 
         return self.check(
             label + ".checks",
-            not problems,
-            "all evidence checks passed" if not problems else "; ".join(problems),
+            not problems and not failed,
+            "; ".join(problems + failed) or "all evidence checks passed",
+            outcome=outcome and not problems and _only_counted_failures(value),
         )
 
     def finish(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "schema_version": SCHEMA_VERSION,
             "manifest": str(self.manifest_path),
             "checks": self.checks,
@@ -190,6 +207,31 @@ class Gate:
                 "full_repository_discovery": False,
             },
         }
+        if self.convergence is not None:
+            result["convergence"] = self.convergence
+        return result
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _completed(item: dict[str, object], failed: bool) -> bool:
+    """Legacy receipts omit runner metadata. Explicit status must agree with the result."""
+    return (
+        item.get("timed_out", False) is False
+        and item.get("terminal", True) is True
+        and ("status" not in item or item["status"] == ("failed" if failed else "passed"))
+    )
+
+
+def _only_counted_failures(receipt: dict[str, object]) -> bool:
+    """Ambiguous command exits cannot justify a third fix, even after a partial failure."""
+    for check in receipt["checks"]:
+        code = check["exit_code"]
+        if not 0 <= code < TIMEOUT_EXIT or (code and not check["failures"]):
+            return False
+    return True
 
 
 def _valid_id_list(gate: Gate, value: object, label: str) -> list[str]:
@@ -468,7 +510,7 @@ def _check_requirements(gate: Gate, manifest: dict[str, object], requirement_ids
         data = gate.referenced_json(requirements.get(requirement_id), label)
         identity = isinstance(data, dict) and data.get("requirement_id") == requirement_id
         gate.check(label + ".identity", identity, "evidence is labelled for the required requirement")
-        gate.receipt_checks(data, label, expect_zero=True)
+        gate.receipt_checks(data, label, expect_zero=True, outcome=True)
 
 
 def _check_slices(gate: Gate, evidence: dict[str, object], requirement_ids: list[str]) -> None:
@@ -543,7 +585,7 @@ def _check_slices(gate: Gate, evidence: dict[str, object], requirement_ids: list
 
 def _check_integration(gate: Gate, evidence: dict[str, object]) -> None:
     data = gate.referenced_json(evidence.get("integration"), "integration")
-    gate.receipt_checks(data, "integration", expect_zero=True)
+    gate.receipt_checks(data, "integration", expect_zero=True, outcome=True)
 
 
 def _check_reviewers(
@@ -578,9 +620,16 @@ def _check_reviewers(
         data = gate.referenced_json(entry.get("path"), label)
         identity = valid_id and isinstance(data, dict) and data.get("reviewer_id") == reviewer_id
         gate.check(label + ".identity", identity, "reviewer id matches evidence")
-        gate.receipt_checks(data, label, expect_zero=True)
-        independent = isinstance(data, dict) and data.get("independent") is True and data.get("verdict") == "pass"
-        gate.check(label + ".independent", independent, "reviewer is independent and passed")
+        independent = isinstance(data, dict) and data.get("independent") is True
+        verdict = data.get("verdict") if independent else None
+        blocked = verdict == "block"
+        gate.receipt_checks(data, label, expect_zero=True, outcome=blocked)
+        gate.check(
+            label + ".independent",
+            independent and verdict == "pass",
+            "reviewer is independent and passed",
+            outcome=blocked,
+        )
         same_artifact = isinstance(data, dict) and isinstance(artifact_digest, str) and data.get("artifact_sha256") == artifact_digest
         gate.check(label + ".artifact", same_artifact, "reviewer evidence binds to the frozen artifact")
     gate.check(
@@ -595,7 +644,7 @@ def _check_reviewers(
     )
 
 
-def _check_findings_and_rounds(gate: Gate, manifest: dict[str, object]) -> None:
+def _check_findings(gate: Gate, manifest: dict[str, object]) -> None:
     findings = manifest.get("findings")
     unresolved: list[str] = []
     malformed = False
@@ -612,19 +661,287 @@ def _check_findings_and_rounds(gate: Gate, manifest: dict[str, object]) -> None:
             if finding["severity"] in {"Important", "Critical"} and finding["status"] not in {"resolved", "closed"}:
                 unresolved.append(f"finding {index}")
     gate.check("findings.shape", not malformed, "findings must be a list of objects with severity and status")
-    gate.check("findings.unresolved", not unresolved, "no unresolved Important/Critical findings")
+    gate.check("findings.unresolved", not unresolved, "no unresolved Important/Critical findings", outcome=True)
+
+
+def _open_blockers(manifest: dict[str, object]) -> list[dict[str, object]]:
+    findings = manifest.get("findings")
+    return [
+        item for item in (findings if isinstance(findings, list) else [])
+        if isinstance(item, dict)
+        and item.get("severity") in BLOCKING_SEVERITIES
+        and item.get("status") not in {"resolved", "closed"}
+    ]
+
+
+def _bound(gate: Gate, reference: object) -> Path | None:
+    """Return the referenced file only when its declared digest still matches."""
+
+    if not isinstance(reference, dict) or not valid_digest(reference.get("sha256")):
+        return None
+    path = gate.path(reference.get("path"), "convergence.receipt")
+    return path if path is not None and sha256(path) == reference["sha256"].lower() else None
+
+
+def _check_counterexample(gate: Gate, reference: object, blocker_id: object) -> bool:
+    path = _bound(gate, reference)
+    if not gate.check("convergence.counterexample", path is not None, "counterexample matches its declared sha256"):
+        return False
+    data = gate.read_json(path, "convergence.counterexample")
+    named = isinstance(data, dict) and data.get("slice_id") == blocker_id and data.get("phase") == "RED"
+    gate.check("convergence.counterexample.identity", named, "counterexample is a RED receipt for the open blocker")
+    return _check_real_red(gate, data, "convergence.counterexample") and named
+
+
+def _check_real_red(gate: Gate, data: object, label: str) -> bool:
+    shaped = gate.receipt_checks(data, label, expect_zero=False, expect_failure=True)
+    return shaped and gate.check(label + ".result", _only_counted_failures(data), "RED ran and counted a failure")
+
+
+def _check_plan(gate: Gate, manifest: dict[str, object], required_reviewers: int) -> str:
+    """Judge the round-two plan: ``continue_once``, ``diagnose`` or ``stop``."""
+
+    plan = manifest.get("convergence")
+    if not gate.check(
+        "convergence.plan",
+        isinstance(plan, dict) and set(plan) == PLAN_FIELDS and _text(manifest.get("ticket_id")),
+        "a third fix needs a ticket_id and a complete convergence plan",
+    ):
+        return "diagnose"
+    findings = manifest["findings"]
+    ids = [item.get("id") for item in findings]
+    slices = manifest["evidence"]["slices"]
+    blockers = _open_blockers(manifest)
+    budget = plan["budget"] if isinstance(plan["budget"], dict) else {}
+    remaining, needed = budget.get("remaining"), budget.get("needed")
+    texts = [plan[key] for key in ("cause", "tried", "next_change")]
+    stated = all(_text(text) for text in texts)
+
+    # Limits the producer cannot argue away.
+    limits = [
+        gate.check("convergence.blocker", len(blockers) == 1, "exactly one Important/Critical finding may remain"),
+        gate.check("convergence.scope", plan["in_scope"] is True, "the next change stays in the original scope"),
+        gate.check("convergence.retry", plan["retry_allowed"] is True, "the operation's own retry limit allows another try"),
+        gate.check("convergence.reviewers", required_reviewers > 0, "the frozen policy requires independent review"),
+        gate.check(
+            "convergence.budget",
+            _text(budget.get("unit")) and type(remaining) is int and type(needed) is int and 0 < needed <= remaining,
+            "whole units left must cover the fix and its verification",
+        ),
+    ]
+    if not all(limits):
+        return "stop"
+    evidence = [
+        gate.check(
+            "convergence.findings",
+            all(_text(item) for item in ids) and len(set(ids)) == len(ids),
+            "findings need unique IDs",
+        ),
+        gate.check(
+            "convergence.progress",
+            any(item.get("id") == plan["progress"] and item.get("severity") in BLOCKING_SEVERITIES for item in findings)
+            and plan["progress"] != blockers[0].get("id")
+            and any(
+                item.get("id") == plan["progress"]
+                and _check_real_red(gate, gate.referenced_json(item["receipts"][0], "convergence.progress"), "convergence.progress")
+                for item in slices
+            ),
+            "progress names a different, repaired Important/Critical finding with RED and GREEN receipts",
+        ),
+        gate.check(
+            "convergence.receipts",
+            all(_bound(gate, reference) for item in slices for reference in item["receipts"]),
+            "earlier slice receipts match their declared sha256",
+        ),
+        gate.check(
+            "convergence.strategy",
+            stated and " ".join(texts[1].casefold().split()) != " ".join(texts[2].casefold().split()),
+            "state the cause and a next change that differs from what was tried",
+        ),
+        gate.check("convergence.regression", plan["regression"] is False, "a regression needs diagnosis first"),
+        _check_counterexample(gate, plan["counterexample"], blockers[0].get("id")),
+    ]
+    return "continue_once" if all(evidence) else "diagnose"
+
+
+def _check_third_slice(gate: Gate, manifest: dict[str, object], prior: dict[str, object]) -> None:
+    """Earlier slices stay as they were; one new slice turns the pinned counterexample GREEN."""
+
+    before, after = prior["evidence"]["slices"], manifest["evidence"]["slices"]
+    kept = after[:len(before)] == before and len(after) == len(before) + 1
+    if not gate.check("round_two.slices", kept, "earlier slices are unchanged and exactly one is added"):
+        return
+    gate.check(
+        "round_two.receipts",
+        all(_bound(gate, reference) for item in before for reference in item["receipts"]),
+        "earlier slice receipts still match their declared sha256",
+    )
+    red, green = after[-1]["receipts"]
+    red_path = gate.path(red.get("path"), "round_two.red")
+    same_red = red_path is not None and sha256(red_path) == prior["convergence"]["counterexample"]["sha256"].lower()
+    receipts = [gate.referenced_json(reference, "round_two.receipt") for reference in (red, green)]
+    commands = [
+        [check.get("command") for check in data["checks"]] if isinstance(data, dict) else None for data in receipts
+    ]
+    gate.check(
+        "round_two.counterexample",
+        after[-1].get("id") == _open_blockers(prior)[0]["id"] and same_red and commands[0] == commands[1],
+        "the pinned counterexample is rerun with the same commands",
+    )
+
+
+def _members(gate: Gate, manifest: dict[str, object]) -> dict[str, str]:
+    """Digests by location, so another spelling of a path is not another member."""
+
+    return {
+        os.path.relpath((gate.base / name).resolve(), gate.base): digest.lower()
+        for name, digest in manifest["contract"]["artifact"]["files"].items()
+    }
+
+
+def _members_changed(gate: Gate, before: dict[str, str], after: dict[str, str]) -> bool:
+    """Whether a reviewed file was edited or deleted, not just described or listed differently."""
+
+    if any(name not in after and (gate.base / name).exists() for name in before):
+        return False
+    return any(
+        after[name] != digest if name in after else digest not in after.values()
+        for name, digest in before.items()
+    )
+
+
+def _check_third_fix(
+    gate: Gate, manifest: dict[str, object], required_reviewers: int, pin: object, saved_result: object
+) -> bool:
+    """Compare the final manifest with the externally pinned round-two manifest.
+
+    The fix may have overwritten round-two files, so that evidence cannot be
+    judged again.  The coordinator's saved result carries the earlier decision.
+    """
+
+    failures = len(gate.reasons)
+    evidence = manifest.get("evidence")
+    reference = evidence.get("round_two") if isinstance(evidence, dict) else None
+    path = gate.path(reference.get("path") if isinstance(reference, dict) else None, "round_two")
+    pinned = path is not None and valid_digest(pin) and sha256(path) == str(pin).lower()
+    if not gate.check("round_two.pin", pinned, "round-two manifest matches the separately supplied digest"):
+        return False
+    prior = gate.read_json(path, "round_two")
+    result = _read_external_baseline(saved_result) or {}
+    decision = result.get("convergence")
+    gate.check(
+        "round_two.result",
+        result.get("schema_version") == SCHEMA_VERSION
+        and result.get("verdict") == "BLOCKED"
+        and isinstance(decision, dict)
+        and decision.get("action") == "continue_once"
+        and decision.get("manifest_sha256") == str(pin).lower(),
+        "the separately supplied round-two result allowed one more fix for this manifest",
+    )
+    earlier = Gate(path)
+    planned = (
+        isinstance(prior, dict)
+        and type(prior.get("collective_fix_rounds")) is int
+        and prior["collective_fix_rounds"] == 2
+        and _check_plan(earlier, prior, required_reviewers) == "continue_once"
+    )
+    detail = "; ".join(reason["code"] for reason in earlier.reasons) or "round two recorded one justified next fix"
+    if not gate.check("round_two.plan", planned, detail):
+        return False
+
+    for key in ("schema_version", "ticket_id", "review_policy", "tracked_task"):
+        gate.check("round_two." + key, prior.get(key) == manifest.get(key), f"{key} is unchanged since round two")
+    old, new = prior["contract"], manifest["contract"]
+    gate.check(
+        "round_two.contract",
+        all(old[key] == new[key] for key in ("requirement_ids", "spec")),
+        "requirements and spec are unchanged since round two",
+    )
+    gate.check(
+        "round_two.artifact",
+        _members_changed(gate, _members(earlier, prior), _members(gate, manifest)),
+        "a reviewed file changed and none still present left the inventory",
+    )
+    gate.check(
+        "round_two.producers",
+        set(prior["producers"]) <= set(manifest["producers"]),
+        "earlier producers stay listed and cannot become reviewers",
+    )
+    severities = {item["id"]: item["severity"] for item in prior["findings"]}
+    current = {item.get("id"): item["severity"] for item in manifest["findings"]}
+    added = [severity for item, severity in current.items() if item not in severities]
+    gate.check(
+        "round_two.findings",
+        len(current) == len(manifest["findings"])
+        and all(current.get(item) == severity for item, severity in severities.items())
+        and not BLOCKING_SEVERITIES.intersection(added),
+        "earlier findings keep their ID and severity, and no new blocker was handled",
+    )
+    _check_third_slice(gate, manifest, prior)
+    return len(gate.reasons) == failures
+
+
+def _check_rounds(
+    gate: Gate,
+    manifest: dict[str, object],
+    required_reviewers: int,
+    legacy: bool,
+    pin: object,
+    saved_result: object,
+) -> None:
+    """Two fixes are the limit unless a pinned round-two manifest justified one more."""
 
     rounds = manifest.get("collective_fix_rounds")
-    valid_rounds = isinstance(rounds, int) and not isinstance(rounds, bool) and 0 <= rounds <= 2
-    gate.check("fix_rounds", valid_rounds, "collective fix rounds must be an integer from 0 through 2")
+    valid = type(rounds) is int
+    third = (
+        valid and rounds == 3 and pin is not None and not legacy
+        and _check_third_fix(gate, manifest, required_reviewers, pin, saved_result)
+    )
+    own_pin = valid and rounds == 2 and not legacy and valid_digest(pin) and sha256(gate.manifest_path) == str(pin).lower()
+    if pin is not None and not (valid and rounds == 3 and not legacy):
+        gate.check("convergence.pin", own_pin, "the round-two digest names this round-two manifest")
+    gate.check(
+        "fix_rounds",
+        valid and (0 <= rounds <= 2 or third),
+        "collective fix rounds must be 0 through 2, or 3 after a verified round-two manifest",
+    )
+    if legacy or not valid or rounds < 2 or (rounds == 2 and not _open_blockers(manifest)):
+        return
+
+    task = manifest.get("tracked_task")
+    if "tracked_task" in manifest:
+        gate.check(
+            "tracked_task",
+            isinstance(task, dict)
+            and set(task) == TRACKED_TASK_FIELDS
+            and all(isinstance(value, str) and LABEL_RE.fullmatch(value) for value in task.values()),
+            "tracked_task holds only task_id, scope_id and observation_id labels",
+        )
+    if rounds > 2:
+        action = "stop" if gate.reasons else "review_ready"
+    elif pin is None:
+        action = "reflect"
+    elif not own_pin:
+        action = "stop"
+    else:
+        action = _check_plan(gate, manifest, required_reviewers)
+        if action == "continue_once" and not gate.sound:
+            action = "diagnose"
+    gate.convergence = {"action": action, "rounds": rounds}
+    if action == "continue_once":
+        gate.convergence["manifest_sha256"] = str(pin).lower()
+    if "tracked_task" in manifest and action in {"continue_once", "review_ready"}:
+        gate.convergence["task"] = task
 
 
 def run(
     manifest_path: str | Path,
     review_baseline: object = None,
     review_baseline_digest: object = None,
+    round_two_digest: object = None,
+    round_two_result: object = None,
 ) -> dict[str, object]:
-    """Evaluate a manifest against one independently supplied review baseline."""
+    """Evaluate a manifest against separately supplied review and round-two inputs."""
 
     gate = Gate(manifest_path)
     try:
@@ -634,7 +951,7 @@ def run(
             return gate.finish()
         gate.check("schema_version", manifest.get("schema_version") == SCHEMA_VERSION, f"schema_version must be {SCHEMA_VERSION}")
 
-        required_reviewers, _ = _check_review_policy(
+        required_reviewers, legacy = _check_review_policy(
             gate,
             manifest,
             review_baseline=review_baseline,
@@ -663,7 +980,8 @@ def run(
             artifact_digest,
             required_reviewers,
         )
-        _check_findings_and_rounds(gate, manifest)
+        _check_findings(gate, manifest)
+        _check_rounds(gate, manifest, required_reviewers, legacy, round_two_digest, round_two_result)
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
         gate.check("gate.input", False, f"malformed or unreadable closure input: {exc}")
     except Exception as exc:  # fail closed for unexpected malformed shapes
@@ -683,11 +1001,22 @@ def main(argv: list[str] | None = None) -> int:
         "--review-baseline-digest",
         help="trusted SHA-256 of the canonical review-policy baseline",
     )
+    parser.add_argument(
+        "--round-two-digest",
+        help="SHA-256 of the round-two manifest, kept by the coordinator outside the producer's reach",
+    )
+    parser.add_argument(
+        "--round-two-result",
+        type=Path,
+        help="the coordinator's saved output of the round-two check, required for a third round",
+    )
     args = parser.parse_args(argv)
     result = run(
         args.manifest,
         review_baseline=args.review_baseline,
         review_baseline_digest=args.review_baseline_digest,
+        round_two_digest=args.round_two_digest,
+        round_two_result=args.round_two_result,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return int(result["exit_code"])

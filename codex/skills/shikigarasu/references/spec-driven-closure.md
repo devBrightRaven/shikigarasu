@@ -111,7 +111,8 @@ still binds evidence to the frozen artifact digest. A reviewer may re-review a
 narrowed change by submitting fresh review evidence bound to the new artifact
 digest; unrelated valid requirement/TDD receipts do not need to be rerun. The
 existing unresolved Critical/Important finding and collective two-fix-round
-ceiling remain in force.
+ceiling remain in force, apart from the single checked exception under
+[After two fix rounds](#after-two-fix-rounds).
 
 The placeholders above are the only values that must be computed. The following
 runnable fixture exercises the legacy path; run it from the
@@ -183,6 +184,12 @@ non-empty `command`, an `observed` list of non-empty strings, an integer
 accepted as integers, even though Python normally treats `bool` as a subclass
 of `int`.
 
+Runner metadata is optional on both the receipt and each check. If present,
+`terminal` must be true and `timed_out` must be false. Use `status: passed`
+only for zero exits and zero failures, and `status: failed` when any exit or
+failure count is nonzero. Other statuses cannot establish a completed run.
+This applies to every phase and to reviews, even when all counts are zero.
+
 * Requirement evidence must identify its requirement with `requirement_id` and
   every check must exit `0` with zero failures. The requirement evidence keys
   must equal the frozen `contract.requirement_ids` exactly; no required item may
@@ -222,7 +229,96 @@ of `int`.
   `Minor`, or `Info`, and status `open`, `resolved`, or `closed`.
   `Important` and `Critical` findings must be `resolved` or `closed`. The
   integer `collective_fix_rounds` must be between `0` and `2`, inclusive; the
-  ceiling is collective across all findings.
+  ceiling is collective across all findings. `3` is valid only with a verified
+  round-two manifest, described below.
+
+## After two fix rounds
+
+If acceptance is met, close as usual. Nothing below applies. If one Important
+or Critical finding remains, the checker reports `convergence.action`:
+
+| Action | Meaning |
+|---|---|
+| `reflect` | Two rounds are used. Review the existing evidence before any fix. |
+| `diagnose` | Evidence, progress or the new approach is insufficient, or something regressed. Find the cause first. |
+| `stop` | A limit is reached. Report `BLOCKED` and ask only for a decision the user owns. |
+| `continue_once` | One narrower third fix is justified. The verdict remains `BLOCKED`. |
+| `review_ready` | The third fix passed the final check. The verdict is `CLOSABLE`. |
+
+To request a third fix, add these fields to the round-two manifest. It needs an
+explicit `review_policy` with at least one reviewer, a unique `id` on every
+finding, and a `sha256` beside the `path` of every slice receipt.
+
+```json
+{
+  "ticket_id": "work-1",
+  "collective_fix_rounds": 2,
+  "findings": [
+    {"id": "slice-a", "severity": "Important", "status": "resolved"},
+    {"id": "race", "severity": "Important", "status": "open"}
+  ],
+  "convergence": {
+    "progress": "slice-a",
+    "counterexample": {"path": "evidence/race-red.json", "sha256": "<sha256>"},
+    "cause": "a second listing hid an active owner",
+    "tried": "check the owner before listing",
+    "next_change": "use one listing for both checks",
+    "in_scope": true,
+    "retry_allowed": true,
+    "regression": false,
+    "budget": {"unit": "seconds", "remaining": 120, "needed": 90}
+  }
+}
+```
+
+`progress` names a repaired Important or Critical finding whose slice has RED
+and GREEN receipts. `counterexample` is a RED receipt whose `slice_id` is the one
+open blocker. `budget` uses whole numbers, and `needed` includes verification
+and review. `retry_allowed` is true only if the operation's own retry limit
+still permits another attempt. At this point a reviewer may return `block`, and
+requirement or integration receipts may report failure. A failed check counts
+only when `failures` is positive. For this extra round, treat negative exit
+codes and codes of 124 or higher as inconclusive. They can indicate a timeout,
+a launch failure or a signal, even when the runner counted failures before it
+stopped. These cases, incomplete runs, other review verdicts and missing or mismatched evidence
+lead to `diagnose`. Check the original output when a wrapper masks termination.
+
+1. The coordinator, not the producer, inspects the raw evidence, saves this
+   manifest under its own name and keeps its SHA-256 outside the producer's
+   reach. Run the checker with `--round-two-digest <sha256>` and the usual
+   review baseline. Without that digest the action is `reflect`. For
+   `continue_once`, save the complete JSON output beside the digest, also outside
+   the producer's reach. It records the decision after round-two files change.
+2. After the third fix, set `collective_fix_rounds` to `3` and add
+   `"round_two": {"path": "second.json"}` to `evidence`. Append exactly one slice
+   named after the blocker. Its RED receipt is the pinned counterexample and its
+   GREEN receipt reruns the same commands. Leave earlier slices, findings, the
+   spec, requirements and review policy unchanged, and keep earlier producers
+   listed. The fix may overwrite files in place. At least one reviewed file must
+   be edited or deleted, and every earlier file still present stays in
+   `artifact.files`. A new descriptor layout, path spelling, file name or list
+   entry is not a fix by itself.
+3. Obtain every required review on the new artifact, then run the checker with
+   the same digest and baseline, plus `--round-two-result <saved-output>`.
+
+Any other saved action, or a result for another manifest, blocks round three.
+Completing missing round-two evidence later does not change that decision.
+The programmatic form is `run(..., round_two_digest=..., round_two_result=...)`. A fourth round, a
+different ticket, a substituted receipt, a dropped or downgraded finding, or
+a newly handled blocker stays `BLOCKED`. Manifests without `review_policy` keep
+the two-round ceiling. Do not rewrite an old manifest to qualify it.
+
+The checker compares declared values. It cannot tell whether the round count,
+scope, budget, cause or absence of regression is true, or who holds the digest
+and saved result.
+The coordinator verifies those from raw evidence.
+
+A manifest for a task already under authorized tracking may add `tracked_task`
+with exactly `task_id`, `scope_id` and `observation_id`. The result then repeats
+only those labels in `convergence.task` for `continue_once` and `review_ready`.
+The checker opens no store and records nothing.
+
+## Result boundary
 
 The result's claims make the boundary explicit: the gate is read-only,
 `queue_mutated`, `os_enforcement`, `authenticity_verified`, and

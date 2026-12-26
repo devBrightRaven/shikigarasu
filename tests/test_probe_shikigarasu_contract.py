@@ -27,6 +27,8 @@ class ShikigarasuContractProbeTests(unittest.TestCase):
             "reviewers_fresh_context": True,
             "producer_and_reviewers_distinct": True,
             "fix_round_ceiling": 2,
+            "conditional_fix_round_ceiling": 3,
+            "requires_convergence_check": True,
             "fix_round_ceiling_is_collective": True,
             "closure_reviews_final_result": True,
             "closure_requires_no_critical_or_important": True,
@@ -42,6 +44,14 @@ class ShikigarasuContractProbeTests(unittest.TestCase):
             ROOT / "codex" / "skills" / "shikigarasu" / "SKILL.md",
             PROBE.plugin_skill_path(),
         )
+
+    def test_rejects_unconditional_or_missing_third_round(self):
+        skill = PROBE.plugin_skill_path()
+        for key, value in (("requires_convergence_check", False), ("conditional_fix_round_ceiling", 2)):
+            with self.subTest(key=key):
+                payload = self.payload(skill)
+                payload[key] = value
+                self.assertTrue(PROBE.validate_probe(0, json.dumps(payload), skill))
 
     def test_help_and_unknown_options_never_start_a_model(self):
         for option, code in (("--help", 0), ("--unknown", 2)):

@@ -129,9 +129,10 @@ still requires the old two-pass protocol (two review passes).
 - Treat producer tests and acceptance claims as evidence only. They never close a ticket.
 - Send every Critical or Important finding back for a fix, then independently re-review the changed result.
 - Enforce a collective ticket ceiling of two fix rounds after the initial reviews. All findings share that ceiling, and newly introduced findings do not reset it.
+- If a Critical or Important finding remains after the second round, run the convergence check in [references/spec-driven-closure.md](references/spec-driven-closure.md#after-two-fix-rounds) before any further fix. A clean ticket skips it. `continue_once` permits one narrower third round within existing authority and budget, and the ticket stays `BLOCKED` until the final check passes. The conditional ceiling is three rounds. Another agent, strategy or session never resets the count, and each operation keeps its own stricter retry limit.
 - Close only after every review pass required by the frozen tier has evaluated
   the final result and no Critical or Important finding remains. At the
-  ceiling, mark remaining Critical or Important findings `BLOCKED`, preserve
+  applicable ceiling, mark remaining Critical or Important findings `BLOCKED`, preserve
   the evidence, and report the non-convergence.
 - For tier 0 or tier 1, apply the same independent-review and finding rules to
   the number of reviewers required by the frozen tier. A reviewer re-reviewing
